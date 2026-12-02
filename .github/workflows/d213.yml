@@ -1,0 +1,62 @@
+name: D213 RISC-V firmware
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  firmware:
+    name: D213 NAND (${{ matrix.radio }}, ${{ matrix.auth }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        radio: [aic8800d40, rtl8733bs]
+        auth: [hardware, software]
+    env:
+      CARPLAY_RADIO: ${{ matrix.radio }}
+      CARPLAY_AUTH_PROFILE: ${{ matrix.auth }}
+      CARPLAY_SDK_ROOT: ${{ github.workspace }}/sdk
+      CARPLAY_OUTPUT: ${{ github.workspace }}/sdk/output/d213-ci
+      JOBS: 4
+    steps:
+      - name: Check out the integration under test and its pinned components
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: external
+          submodules: true
+      - name: Check out the Luban SDK
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: boa-z/luban-carplay
+          ref: ae09b2d85ef3d02d8a9bd7d547aff3007a986d5a
+          path: sdk
+      - name: Install SDK build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential cmake cpio dosfstools fakeroot file flex gawk libncurses-dev libssl-dev mtools pkg-config python3-dev rsync unzip wget xz-utils
+      - name: Fetch the SDK RISC-V toolchain
+        working-directory: sdk
+        run: git lfs pull --include=toolchain/riscv64-linux-glibc-x86_64-V2.10.1.tar.gz --exclude= origin
+      - name: Build and verify the D213 NAND image
+        run: ./external/build firmware
+      - name: Verify image checksums and source revisions
+        working-directory: sdk/output/d213-ci/images
+        run: |
+          sha256sum -c SHA256SUMS
+          jq -e --arg tree "$GITHUB_SHA" --arg sdk "$(git -C "$CARPLAY_SDK_ROOT" rev-parse HEAD)" \
+            '.integration_commit == $tree and .sdk_commit == $sdk and .components["rt-androidauto"] != null and .wireless_module == env.CARPLAY_RADIO and .authentication_profile == env.CARPLAY_AUTH_PROFILE' firmware-manifest.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: D213ECV-DEMO-V4-0-riscv64-nand-${{ matrix.radio }}-${{ matrix.auth }}
+          if-no-files-found: error
+          path: |
+            sdk/output/d213-ci/images/d211_*.img
+            sdk/output/d213-ci/images/firmware-manifest.json
+            sdk/output/d213-ci/images/SHA256SUMS
+            sdk/output/d213-ci/images/diplay-local.args

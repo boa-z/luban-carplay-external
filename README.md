@@ -72,7 +72,7 @@ Demo 的 `ui/launcher_layout` 为两端构造同一套 Dashboard、Phone Hub 连
 
 | 组件 | 版本与集成 |
 | --- | --- |
-| Receiver / Demo | Gitlink 固定 `6558a79f` / `2d1109e4`，Linux 适配随组件源码构建。 |
+| Receiver / Demo | Gitlink 固定 `6558a79f` / `a1885f3f`，Linux 适配随组件源码构建。 |
 | LVGL | 9.1.0，固定 `e1c0b21b` 并校验归档哈希。静态链接进 Demo，复用 Demo 的 launcher 布局、系统导航、主题、字体和图标。 |
 | Mbed TLS | 2.28.10，固定 `2fc8413b`，静态链接到 Receiver。系统组件保留其各自的 TLS 依赖。 |
 | BlueZ / GLib | SDK 的 BlueZ 5.62、GLib 2.68.4。CarPlay 从源码构建 BlueZ，通过 External Tree 补丁发布与 Luban-Lite 一致的 Classic 发现 UUID。Demo 使用 Profile1 和 Agent1，配对通过 LVGL 确认。 |

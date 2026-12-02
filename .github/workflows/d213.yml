@@ -62,7 +62,9 @@ jobs:
           exec qemu-riscv64 -cpu thead-c906 -L "$root" -E LD_LIBRARY_PATH=/usr/local/lib "$RUNNER_TEMP/receiver-package/usr/bin/rt-carplay-demo" "$@"
           EOF
           chmod +x "$RUNNER_TEMP/d213-receiver"
-          python3 external/components/rt-carplay-demo/tests/test_androidauto_tcp.py "$RUNNER_TEMP/d213-receiver" /usr/bin/openssl
+          args=()
+          if [[ ! -e /dev/fb0 ]]; then args+=(--expect-no-framebuffer); fi
+          python3 external/components/rt-carplay-demo/tests/test_androidauto_tcp.py "$RUNNER_TEMP/d213-receiver" /usr/bin/openssl "${args[@]}"
       - name: Verify image checksums and source revisions
         working-directory: sdk/output/d213-ci/images
         run: |

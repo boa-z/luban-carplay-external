@@ -143,6 +143,7 @@ require((b'androidauto-tcp\x00' in binary) == androidauto,
 require((b'androidauto-usb\x00' in binary) == androidauto,
         'Android Auto USB entry point differs from product configuration')
 if androidauto:
+    require(b'--display\x00' in binary, 'Android Auto board display mode missing from receiver')
     source_pin = (output / 'build/rt-carplay-demo-custom/rt-androidauto/.source-revision').read_text().strip()
     require(re.fullmatch(r'[0-9a-f]{40}', source_pin) and manifest['components'].get('rt-androidauto') == source_pin,
             'Android Auto source revision missing or inconsistent')

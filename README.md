@@ -88,6 +88,8 @@ Demo 的 `ui/launcher_layout` 为两端构造同一套 Dashboard、Phone Hub 连
 
 在本仓库的 Actions 中打开 **D213 RISC-V firmware**，按开发板无线模组（`aic8800d40` 或 `rtl8733bs`）和认证配置（`hardware` 或 `software`）下载 `D213ECV-DEMO-V4-0-riscv64-nand-<模组>-<认证配置>`。解压后运行 `sha256sum -c SHA256SUMS`，使用校验通过的 `d211_*.img` 烧录 D213ECV-DEMO-V4-0 NAND 板。`firmware-manifest.json` 记录 SDK、External Tree 和协议组件版本。CI 检查应用的 RISC-V 64 位 ABI、目标运行库和固件镜像。上板启动、连接手机和媒体验收见 [VALIDATION.md](VALIDATION.md)。
 
+CI 还用 QEMU C906 启动该固件中的应用，以合成 TCP 对端验证 Android Auto 双向 TLS、服务发现、视频数据接收、ACK 和关闭。
+
 ## SDK 同步
 
 共同基线为 `42fe3bc9e26ff28f9fdc2147b7a497dbbf8fd3a5`。在 SDK 仓库使用 `upstream/master` 跟踪原厂 SDK 主线。本地运行 `./carplay/scripts/check-upstream --fetch` 检查候选更新及差异。逐项审核下表的修改，运行 Host Test 和完整构建，再按[硬件验收](VALIDATION.md)复测涉及的驱动。

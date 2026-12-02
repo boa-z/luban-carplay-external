@@ -45,12 +45,21 @@ jobs:
         run: git lfs pull --include=toolchain/riscv64-linux-glibc-x86_64-V2.10.1.tar.gz --exclude= origin
       - name: Build and verify the D213 NAND image
         run: ./external/build firmware
-      - name: Exercise the firmware receiver with a synthetic TCP peer
+      - name: Package the board application from the verified target rootfs
+        run: |
+          archive="$RUNNER_TEMP/rt-carplay-demo-d213-riscv64.tar.gz"
+          tar -czf "$archive" -C "$CARPLAY_OUTPUT/target" usr/bin/rt-carplay-demo \
+            -C "$CARPLAY_OUTPUT/images" firmware-manifest.json
+          mkdir "$RUNNER_TEMP/receiver-package"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/receiver-package"
+          cd "$RUNNER_TEMP/receiver-package"
+          jq -er '.application_sha256 + "  usr/bin/rt-carplay-demo"' firmware-manifest.json | sha256sum -c -
+      - name: Exercise the packaged RISC-V receiver with a synthetic TCP peer
         run: |
           cat > "$RUNNER_TEMP/d213-receiver" <<'EOF'
           #!/bin/sh
           root="$CARPLAY_OUTPUT/target"
-          exec qemu-riscv64 -cpu thead-c906 -L "$root" -E LD_LIBRARY_PATH=/usr/local/lib "$root/usr/bin/rt-carplay-demo" "$@"
+          exec qemu-riscv64 -cpu thead-c906 -L "$root" -E LD_LIBRARY_PATH=/usr/local/lib "$RUNNER_TEMP/receiver-package/usr/bin/rt-carplay-demo" "$@"
           EOF
           chmod +x "$RUNNER_TEMP/d213-receiver"
           python3 external/components/rt-carplay-demo/tests/test_androidauto_tcp.py "$RUNNER_TEMP/d213-receiver" /usr/bin/openssl
@@ -69,3 +78,8 @@ jobs:
             sdk/output/d213-ci/images/firmware-manifest.json
             sdk/output/d213-ci/images/SHA256SUMS
             sdk/output/d213-ci/images/diplay-local.args
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rt-carplay-demo-linux-riscv64-D213-${{ matrix.radio }}-${{ matrix.auth }}
+          if-no-files-found: error
+          path: ${{ runner.temp }}/rt-carplay-demo-d213-riscv64.tar.gz

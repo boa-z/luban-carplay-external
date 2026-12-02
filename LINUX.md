@@ -2,6 +2,15 @@
 
 GitHub Actions 为 Ubuntu 24.04 的 amd64 和 arm64 构建 `rt-carplay-demo`，每种架构的产物包括 `.deb` 和对应的源码归档。应用包含 POSIX Receiver、USB（libusb）、BlueZ 集成、ALSA 以及 Linux I²C/软件认证支持。D213 的 LVGL Launcher、MPP 视频渲染、启动服务和网络初始化由板级固件提供。Linux 包适用于无界面 Receiver、协议集成和 Linux 主机上的开发验证。
 
+ArtInChip D213ECV-DEMO-V4-0 使用 Luban V1.3.2 的 RISC-V 64 位工具链和板级运行库。要在空板安装系统，在 **D213 RISC-V firmware** 工作流中选择匹配无线模组和认证配置的 `D213ECV-DEMO-V4-0-riscv64-nand-<模组>-<认证配置>` 镜像。要在同版本板级系统上单独调试应用，可下载同一次构建的 `rt-carplay-demo-linux-riscv64-D213-<模组>-<认证配置>`，解压 Actions 附件后执行：
+
+```sh
+tar -xzf rt-carplay-demo-d213-riscv64.tar.gz
+jq -er '.application_sha256 + "  usr/bin/rt-carplay-demo"' firmware-manifest.json | sha256sum -c -
+```
+
+归档保留程序的可执行权限。板端调试时使用固件中的 `/usr/local/lib`（MPP）、显示、音频驱动及启动配置。CI 使用匹配的 rootfs 在 QEMU C906 下运行解包后的程序。
+
 ## 安装与运行
 
 ```sh

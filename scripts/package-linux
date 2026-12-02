@@ -15,7 +15,7 @@ stage="$work/stage"
 docs="$stage/usr/share/doc/rt-carplay-demo"
 mkdir -p "$source_dir/components" "$docs"
 git -C "$tree" archive "$revision" | tar -xf - -C "$source_dir"
-for component in mbedtls rt-carplay rt-carplay-demo; do
+for component in mbedtls rt-carplay rt-carplay-demo rt-androidauto; do
     pin=$(git -C "$tree" rev-parse "$revision:components/$component")
     "$source_dir/scripts/prepare-component" "$tree" "$component" "$pin" "$source_dir/components/$component"
 done
@@ -25,7 +25,7 @@ receiver_revision=$(<"$components/rt-carplay/.source-revision")
 cmake -S "$components/rt-carplay-demo" -B "$work/build" \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
     -DRTCP_MBEDTLS_DIR="$components/mbedtls" -DRTCP_SOURCE_REVISION="$receiver_revision" \
-    -DCARPLAY_ALSA=ON -DCARPLAY_USB=ON -DCARPLAY_BLUEZ=ON -DCARPLAY_BUILD_TESTS=ON
+    -DCARPLAY_ALSA=ON -DCARPLAY_USB=ON -DCARPLAY_BLUEZ=ON -DCARPLAY_BUILD_TESTS=ON -DPROJECTION_ANDROIDAUTO=ON
 cmake --build "$work/build" --parallel "$jobs"
 ctest --test-dir "$work/build" --parallel "$jobs" --output-on-failure
 DESTDIR="$stage" cmake --install "$work/build"
@@ -34,6 +34,8 @@ install -m 644 "$components/rt-carplay-demo/COPYING" "$docs/copyright"
 install -m 644 "$components/rt-carplay-demo/NOTICE" "$docs/NOTICE.demo"
 install -m 644 "$components/rt-carplay/NOTICE" "$docs/NOTICE.receiver"
 install -m 644 "$components/mbedtls/LICENSE" "$docs/LICENSE.mbedtls"
+install -m 644 "$components/rt-androidauto/THIRD_PARTY_NOTICES.md" "$docs/NOTICE.androidauto"
+install -m 644 "$components/rt-androidauto/LICENSE" "$docs/LICENSE.androidauto"
 
 cpack --config "$source_dir/packaging/CPackConfig.cmake" -B "$work/packages" \
     -D "CPACK_PACKAGE_VERSION=$version" -D "CPACK_PACKAGE_FILE_NAME=rt-carplay-demo-$version" \

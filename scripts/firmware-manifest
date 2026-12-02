@@ -35,6 +35,8 @@ components = {
         ('mbedtls', 'mbedtls'), ('lvgl', 'lvgl'),
     )
 }
+if 'BR2_PACKAGE_RT_CARPLAY_DEMO_ANDROIDAUTO=y' in Path(os.environ['BR2_CONFIG']).read_text().splitlines():
+    components['rt-androidauto'] = (package / 'rt-androidauto/.source-revision').read_text().strip()
 patches = {str(path.relative_to(tree)): sha256(path) for path in sorted(tree.glob('patches/*/*.patch'))}
 binary = Path(os.environ['TARGET_DIR']) / 'usr/bin/rt-carplay-demo'
 auth_profile = (binary.parents[1] / 'share/carplay/auth-profile').read_text().strip()

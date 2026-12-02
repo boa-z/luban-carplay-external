@@ -7,3 +7,6 @@
 [submodule "components/mbedtls"]
 	path = components/mbedtls
 	url = https://github.com/Mbed-TLS/mbedtls.git
+[submodule "components/rt-androidauto"]
+	path = components/rt-androidauto
+	url = https://github.com/boa-z/rt-androidauto.git

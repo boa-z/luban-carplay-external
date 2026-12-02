@@ -33,3 +33,8 @@ cmake -S components/rt-carplay-demo -B output/native -DCMAKE_BUILD_TYPE=Release 
 cmake --build output/native --parallel
 ctest --test-dir output/native --output-on-failure
 ```
+## Android Auto video receiver
+
+Both D213 radio defconfigs enable `BR2_PACKAGE_RT_CARPLAY_DEMO_ANDROIDAUTO`. Clear it for a CarPlay-only application. The enabled build links CarPlay and Android Auto against the same mbedTLS configuration. The firmware manifest records the Android Auto SDK revision. The running system service uses the existing CarPlay configuration. Android Auto TCP is a foreground developer-mode entry point.
+
+For board acceptance, check `rt-carplay-demo --help` for `androidauto-tcp`, provide a localhost forward to the test phone and provision the client PEM identity, CA and expected TLS peer name. Capture to a writable filesystem using `rt-carplay-demo androidauto-tcp 5277 client.pem client.key ca.pem peer.example > /mnt/sdcard/aa.h264`. Inspect the elementary stream with `ffprobe -f h264 /mnt/sdcard/aa.h264`. Check dimensions, timestamps in the decoder, visual continuity and recovery across a disconnect and fresh invocation. Stdout carries only elementary stream bytes, so transport timestamps require separate instrumentation. This acceptance path does not exercise Bluetooth bootstrap, automatic switching or the board's MPP presentation path. The native test drives an independent TLS peer through the installed application's protocol entry point.

@@ -136,6 +136,16 @@ def verify_image(path, record):
 output = Path(sys.argv[1])
 images = output / 'images'
 manifest = json.loads((images / 'firmware-manifest.json').read_text())
+androidauto = 'BR2_PACKAGE_RT_CARPLAY_DEMO_ANDROIDAUTO=y' in (output / '.config').read_text().splitlines()
+binary = (output / 'target/usr/bin/rt-carplay-demo').read_bytes()
+require((b'androidauto-tcp\x00' in binary) == androidauto,
+        'Android Auto TCP entry point differs from product configuration')
+if androidauto:
+    source_pin = (output / 'build/rt-carplay-demo-custom/rt-androidauto/.source-revision').read_text().strip()
+    require(re.fullmatch(r'[0-9a-f]{40}', source_pin) and manifest['components'].get('rt-androidauto') == source_pin,
+            'Android Auto source revision missing or inconsistent')
+else:
+    require('rt-androidauto' not in manifest['components'], 'unexpected Android Auto component in manifest')
 radio = (output / 'target/usr/share/carplay/radio').read_text().strip()
 require(radio in ('aic8800d40', 'rtl8733bs') and radio == manifest.get('wireless_module'),
         'wireless module differs from the firmware manifest')

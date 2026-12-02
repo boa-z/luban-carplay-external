@@ -65,7 +65,7 @@ jobs:
           args=()
           if [[ ! -e /dev/fb0 ]]; then args+=(--expect-no-framebuffer); fi
           python3 external/components/rt-carplay-demo/tests/test_androidauto_tcp.py "$RUNNER_TEMP/d213-receiver" /usr/bin/openssl "${args[@]}"
-          python3 external/components/rt-carplay-demo/tests/test_androidauto_tcp.py "$RUNNER_TEMP/d213-receiver" /usr/bin/openssl --test-playback
+          python3 external/components/rt-carplay-demo/tests/test_androidauto_tcp.py "$RUNNER_TEMP/d213-receiver" /usr/bin/openssl --test-playback --test-capture --mic-status-first
       - name: Verify image checksums and source revisions
         working-directory: sdk/output/d213-ci/images
         run: |

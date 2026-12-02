@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def git(directory, *arguments):
+    return subprocess.check_output(['git', '-C', str(directory), *arguments], text=True).strip()
+
+
+images = Path(sys.argv[1])
+root = Path(os.environ['TOPDIR'])
+tree = Path(__file__).resolve().parent.parent
+firmware = sorted(images.glob('*.img'))
+firmware = [image for image in firmware if image.name.startswith('d211_')]
+if not firmware:
+    raise SystemExit('CarPlay: no D211 firmware image in ' + str(images))
+
+package = images.parent / 'build/rt-carplay-demo-custom'
+components = {
+    name: (package / directory / '.source-revision').read_text().strip()
+    for name, directory in (
+        ('rt-carplay-demo', 'source'), ('rt-carplay', 'rt-carplay'),
+        ('mbedtls', 'mbedtls'), ('lvgl', 'lvgl'),
+    )
+}
+patches = {str(path.relative_to(tree)): sha256(path) for path in sorted(tree.glob('patches/*/*.patch'))}
+binary = Path(os.environ['TARGET_DIR']) / 'usr/bin/rt-carplay-demo'
+auth_profile = (binary.parents[1] / 'share/carplay/auth-profile').read_text().strip()
+radio = (binary.parents[1] / 'share/carplay/radio').read_text().strip()
+if radio == 'rtl8733bs':
+    recipe = tree / 'package/carplay-rtk-hciattach/carplay-rtk-hciattach.mk'
+    components['rtk_hciattach'] = next(line.split(' = ', 1)[1] for line in recipe.read_text().splitlines()
+                                       if line.startswith('CARPLAY_RTK_HCIATTACH_VERSION = '))
+records = {image.name: {'size': image.stat().st_size, 'sha256': sha256(image)} for image in firmware}
+manifest = {
+    'sdk': (root / 'target/configs/sdk.version').read_text().strip(),
+    'sdk_baseline': '42fe3bc9e26ff28f9fdc2147b7a497dbbf8fd3a5',
+    'sdk_prebuilt_revision': (root / 'prebuilt/.commit').read_text().strip(),
+    'sdk_download_revision': (root / 'dl/.commit').read_text().strip(),
+    'sdk_commit': git(root, 'rev-parse', 'HEAD'),
+    'sdk_dirty': bool(git(root, 'status', '--porcelain', '--ignore-submodules=dirty')),
+    'integration_commit': git(tree, 'rev-parse', 'HEAD'),
+    'integration_dirty': bool(git(tree, 'status', '--porcelain', '--ignore-submodules=dirty')),
+    'components': components,
+    'authentication_profile': auth_profile,
+    'authentication_identity_embedded': bool(os.environ.get('CARPLAY_PRIVATE_MFI_DIR')),
+    'wireless_module': radio,
+    'sdk_runtime': {
+        'linux': '5.10', 'u-boot': '2021.10', 'bluez': '5.62', 'hostapd': '2.10',
+        'wpa_supplicant': '2.9', 'alsa-lib': '1.2.6', 'libusb': '1.0.23', 'glib': '2.68.4',
+    },
+    'hardware_validated': False,
+    'patches': patches,
+    'toolchain': 'riscv64-linux-glibc-x86_64-V2.10.1 (GCC 10.4)',
+    'configuration_sha256': sha256(Path(os.environ['BR2_CONFIG'])),
+    'application_sha256': sha256(binary),
+    'images': records,
+}
+checksums = {name: record['sha256'] for name, record in records.items()}
+profile_file = images / 'diplay-local.args'
+if auth_profile == 'software':
+    profile_file.write_bytes((binary.parents[1] / 'share/carplay/diplay-local.args').read_bytes())
+    source = profile_file.read_text().splitlines()[0].removeprefix('# Source: ')
+    checksums[profile_file.name] = sha256(profile_file)
+    manifest['authentication_configuration'] = {
+        'file': profile_file.name,
+        'source': source,
+        'sha256': checksums[profile_file.name],
+    }
+else:
+    profile_file.unlink(missing_ok=True)
+(images / 'firmware-manifest.json').write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n')
+(images / 'SHA256SUMS').write_text(''.join(f'{digest}  {name}\n' for name, digest in checksums.items()))

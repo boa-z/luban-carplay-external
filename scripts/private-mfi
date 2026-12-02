@@ -1,0 +1,26 @@
+#!/bin/sh
+set -eu
+
+identity=$1
+certificate=$identity/certificate.p7b
+key=$identity/identity.pk8
+if [ -L "$certificate" ] || [ -L "$key" ] ||
+   [ ! -f "$certificate" ] || [ ! -f "$key" ] ||
+   [ ! -s "$certificate" ] || [ ! -s "$key" ] ||
+   [ "$(stat -c %s -- "$certificate")" -gt 1536 ] ||
+   [ "$(stat -c %s -- "$key")" -gt 4096 ] ||
+   [ "$(stat -c %u -- "$key")" -ne "$(id -u)" ] ||
+   [ "$(stat -c %a -- "$key")" != 600 ]; then
+    echo 'CarPlay: expected certificate.p7b and identity.pk8 (key owned by the builder, mode 0600) in the private identity directory' >&2
+    exit 1
+fi
+
+if [ "$#" -eq 2 ]; then
+    install -d -m 0700 -- "$2"
+    if [ -L "$2/certificate.p7b" ] || [ -L "$2/identity.pk8" ]; then
+        echo 'CarPlay: the staged MFi identity paths must not be symlinks' >&2
+        exit 1
+    fi
+    install -m 0600 -- "$certificate" "$2/certificate.p7b"
+    install -m 0600 -- "$key" "$2/identity.pk8"
+fi

@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cache=$1
+destination=$2
+revision=e1c0b21b2723d391b885de4b2ee5cc997eccca91
+digest=9074c31aa4ec77382b1a055a4d97081e565c96e530d0886acc798f047cc6ba63
+archive="$cache/lvgl-$revision.tar.gz"
+
+mkdir -p "$cache" "$(dirname "$destination")"
+exec 9>"$cache/.lock"
+flock 9
+if [[ ! -f "$archive" ]]; then
+    download=$(mktemp "$cache/.download.XXXXXX")
+    trap 'rm -f -- "$download"' EXIT
+    curl --fail --location --retry 2 --connect-timeout 15 --max-time 180 \
+        "https://codeload.github.com/lvgl/lvgl/tar.gz/$revision" -o "$download"
+    echo "$digest  $download" | sha256sum --check --status
+    mv "$download" "$archive"
+fi
+echo "$digest  $archive" | sha256sum --check
+if [[ ! -f "$destination/.source-revision" ]] || [[ $(<"$destination/.source-revision") != "$revision" ]]; then
+    work=$(mktemp -d "${destination}.XXXXXX")
+    trap 'rm -rf -- "$work"' EXIT
+    tar -xzf "$archive" --strip-components=1 -C "$work"
+    printf '%s\n' "$revision" >"$work/.source-revision"
+    mkdir -p "$destination"
+    rsync -a --delete "$work/" "$destination/"
+fi

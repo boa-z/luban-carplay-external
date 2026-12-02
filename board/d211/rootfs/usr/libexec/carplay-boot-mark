@@ -1,0 +1,9 @@
+#!/bin/sh
+
+case "${1:-}" in
+    ''|*[!a-z0-9-]*) exit 2 ;;
+esac
+directory=/run/carplay-boot
+mkdir -p -m 755 "$directory" || exit 1
+read -r uptime unused </proc/uptime || exit 1
+(set -C; printf '%s\n' "$uptime" >"$directory/$1") 2>/dev/null || :

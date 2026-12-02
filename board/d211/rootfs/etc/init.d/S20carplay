@@ -1,0 +1,33 @@
+#!/bin/sh
+set -eu
+
+pid=/var/run/carplay.pid
+supervisor=/usr/libexec/carplay-supervisor
+
+stop() {
+    if [ -s "$pid" ]; then
+        if ! start-stop-daemon -K -q -p "$pid" -x /bin/sh; then
+            rm -f "$pid"
+        fi
+    fi
+    for attempt in 1 2 3 4 5 6 7 8 9 10; do
+        [ -e "$pid" ] || return 0
+        sleep 1
+    done
+    echo 'carplay: supervisor did not stop within 10 seconds' >&2
+    return 1
+}
+
+case "${1:-}" in
+    start)
+        start-stop-daemon -S -q -o -b -m -p "$pid" -x /bin/sh -- "$supervisor"
+        ;;
+    stop)
+        stop
+        ;;
+    restart)
+        stop
+        "$0" start
+        ;;
+    *) exit 2 ;;
+esac

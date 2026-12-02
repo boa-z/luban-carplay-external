@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+tree=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+mkdir -p "$1"
+out=$(cd -- "$1" && pwd -P)
+jobs=$2
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+revision=$(git -C "$tree" rev-parse HEAD)
+version=0.1.0+git${revision:0:12}
+source_name=rt-carplay-demo-$version-source
+source_dir="$work/$source_name"
+stage="$work/stage"
+docs="$stage/usr/share/doc/rt-carplay-demo"
+mkdir -p "$source_dir/components" "$docs"
+git -C "$tree" archive "$revision" | tar -xf - -C "$source_dir"
+for component in mbedtls rt-carplay rt-carplay-demo; do
+    pin=$(git -C "$tree" rev-parse "$revision:components/$component")
+    "$source_dir/scripts/prepare-component" "$tree" "$component" "$pin" "$source_dir/components/$component"
+done
+
+components="$source_dir/components"
+receiver_revision=$(<"$components/rt-carplay/.source-revision")
+cmake -S "$components/rt-carplay-demo" -B "$work/build" \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
+    -DRTCP_MBEDTLS_DIR="$components/mbedtls" -DRTCP_SOURCE_REVISION="$receiver_revision" \
+    -DCARPLAY_ALSA=ON -DCARPLAY_USB=ON -DCARPLAY_BLUEZ=ON -DCARPLAY_BUILD_TESTS=ON
+cmake --build "$work/build" --parallel "$jobs"
+ctest --test-dir "$work/build" --parallel "$jobs" --output-on-failure
+DESTDIR="$stage" cmake --install "$work/build"
+install -m 644 "$source_dir/LINUX.md" "$docs/README.md"
+install -m 644 "$components/rt-carplay-demo/COPYING" "$docs/copyright"
+install -m 644 "$components/rt-carplay-demo/NOTICE" "$docs/NOTICE.demo"
+install -m 644 "$components/rt-carplay/NOTICE" "$docs/NOTICE.receiver"
+install -m 644 "$components/mbedtls/LICENSE" "$docs/LICENSE.mbedtls"
+
+cpack --config "$source_dir/packaging/CPackConfig.cmake" -B "$work/packages" \
+    -D "CPACK_PACKAGE_VERSION=$version" -D "CPACK_PACKAGE_FILE_NAME=rt-carplay-demo-$version" \
+    -D "CPACK_INSTALLED_DIRECTORIES=$stage;/"
+package="$work/packages/rt-carplay-demo_${version}_$(dpkg --print-architecture).deb"
+dpkg-deb --extract "$package" "$work/installed"
+python3 "$source_dir/scripts/host-smoke.py" "$work/installed/usr/bin/rt-carplay-demo"
+tar -czf "$work/$source_name.tar.gz" -C "$work" "$source_name"
+install -m 644 "$package" "$work/$source_name.tar.gz" "$out"

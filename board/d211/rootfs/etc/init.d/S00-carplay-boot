@@ -1,0 +1,15 @@
+#!/bin/sh
+
+if [ "$1" = start ]; then
+    /usr/libexec/carplay-boot-mark rootfs-init
+    (
+        register=0x19050008
+        if [ -r /proc/device-tree/cpus/gtc-base ]; then
+            base=$(hexdump -v -n4 -e '4/1 "%02x"' /proc/device-tree/cpus/gtc-base)
+            register=0x${base}0008
+        fi
+        read -r uptime unused </proc/uptime || exit 0
+        ticks=$(devmem "$register" 32) || exit 0
+        printf '%s %s\n' "$uptime" "$((ticks))" >/run/carplay-boot/por-sample
+    ) &
+fi

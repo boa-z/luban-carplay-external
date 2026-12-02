@@ -1,0 +1,39 @@
+name: Linux application packages
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Ubuntu 24.04 (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          submodules: true
+      - name: Install build and packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake dpkg-dev libasound2-dev libglib2.0-dev libusb-1.0-0-dev openssl pkg-config python3 rsync
+      - run: ./build host-test
+      - run: ./build package-linux
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rt-carplay-demo-linux-${{ matrix.arch }}
+          if-no-files-found: error
+          path: |
+            output/linux-package/*.deb
+            output/linux-package/*-source.tar.gz

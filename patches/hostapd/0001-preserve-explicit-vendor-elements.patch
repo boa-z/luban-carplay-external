@@ -1,0 +1,15 @@
+Keep explicitly configured vendor elements and avoid Android property
+lookups for a managed CarPlay AP. Retain the SDK fallback for other BSSs.
+
+--- a/hostapd/config_file.c
++++ b/hostapd/config_file.c
+@@ -5168,7 +5168,8 @@ struct hostapd_config * hostapd_config_read(const char *fname)
+ 		errors += hostapd_config_fill(conf, bss, buf, pos, line);
+ 	}
+ 
+-	zj_hostapd_config_fill(conf->last_bss);
++	if (!conf->last_bss->vendor_elements)
++		zj_hostapd_config_fill(conf->last_bss);
+ 	fclose(f);
+ 
+ 	for (i = 0; i < conf->num_bss; i++)

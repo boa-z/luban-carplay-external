@@ -1,0 +1,9 @@
+[submodule "components/rt-carplay"]
+	path = components/rt-carplay
+	url = https://github.com/boa-z/rt-carplay.git
+[submodule "components/rt-carplay-demo"]
+	path = components/rt-carplay-demo
+	url = https://github.com/boa-z/rt-carplay-demo.git
+[submodule "components/mbedtls"]
+	path = components/mbedtls
+	url = https://github.com/Mbed-TLS/mbedtls.git

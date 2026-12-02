@@ -1,0 +1,35 @@
+# 独立 Linux 应用
+
+GitHub Actions 为 Ubuntu 24.04 的 amd64 和 arm64 构建 `rt-carplay-demo`，每种架构的产物包括 `.deb` 和对应的源码归档。应用包含 POSIX Receiver、USB（libusb）、BlueZ 集成、ALSA 以及 Linux I²C/软件认证支持。D213 的 LVGL Launcher、MPP 视频渲染、启动服务和网络初始化由板级固件提供。Linux 包适用于无界面 Receiver、协议集成和 Linux 主机上的开发验证。
+
+## 安装与运行
+
+```sh
+sudo apt install ./rt-carplay-demo_*_$(dpkg --print-architecture).deb
+rt-carplay-demo --version
+rt-carplay-demo --headless --lan lo --state-dir "$HOME/.local-carplay"
+```
+
+状态目录使用绝对路径，由当前账号拥有，权限为 `0700`。回环模式可验证 RTSP/mDNS 监听。接入物理设备时需要可用的 USB 配置或由系统管理的 AP、BlueZ 和网络接口，以及设备获授权的 MFi 认证身份。Linux 有线兼容性取决于内核能否提供手机需要的 Apple USB 配置和网络接口。`--headless` 关闭本地媒体输入输出。使用 `rt-carplay-demo --help` 查看接口、认证和媒体参数。
+
+## 本地构建
+
+```sh
+sudo apt install build-essential cmake dpkg-dev libasound2-dev libglib2.0-dev libusb-1.0-0-dev openssl pkg-config python3 rsync
+git submodule update --init --recursive
+./build host-test
+./build package-linux
+```
+
+包和源码归档位于 `output/linux-package/`。构建采用当前提交及其固定的组件版本。CI 在打包后解包并用包内的二进制验证回环 RTSP/mDNS、状态持久化和退出。板端及手机配对验证见 [硬件验证指南](VALIDATION.md)。
+
+源码归档包含本仓库的构建脚本和对应的组件源码。解压后可离线使用 CMake 编译同一应用配置：
+
+```sh
+cmake -S components/rt-carplay-demo -B output/native -DCMAKE_BUILD_TYPE=Release \
+  -DRTCP_MBEDTLS_DIR="$PWD/components/mbedtls" \
+  -DRTCP_SOURCE_REVISION="$(cat components/rt-carplay/.source-revision)" \
+  -DCARPLAY_ALSA=ON -DCARPLAY_USB=ON -DCARPLAY_BLUEZ=ON -DCARPLAY_BUILD_TESTS=ON
+cmake --build output/native --parallel
+ctest --test-dir output/native --output-on-failure
+```

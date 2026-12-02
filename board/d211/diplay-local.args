@@ -1,0 +1,9 @@
+# Source: https://github.com/shihabal3amri/DiPlay/blob/32f00ff21790a4a57315f02714932d5d59fdfe54/shared/src/main/java/com/shilapi/xcertplay/mfi/LocalMfiAuthenticationClient.kt
+--mfi-mode
+software
+--mfi-protocol
+3
+--mfi-cert
+/var/lib/carplay-mfi/certificate.p7b
+--mfi-key
+/var/lib/carplay-mfi/identity.pk8

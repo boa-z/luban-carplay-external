@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+tree=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+mkdir -p "$1"
+test_dir=$(cd -- "$1" && pwd -P)
+jobs=$2
+exec 9>"$test_dir/.lock"
+flock 9
+for component in mbedtls rt-carplay rt-carplay-demo; do
+    revision=$(git -C "$tree" rev-parse "HEAD:components/$component")
+    "$tree/scripts/prepare-component" "$tree" "$component" "$revision" "$test_dir/$component"
+done
+receiver_revision=$(<"$test_dir/rt-carplay/.source-revision")
+options=(-DCMAKE_BUILD_TYPE=Release -DRTCP_MBEDTLS_DIR="$test_dir/mbedtls"
+    -DRTCP_SOURCE_REVISION="$receiver_revision")
+cmake -S "$test_dir/rt-carplay" -B "$test_dir/build" "${options[@]}"
+cmake --build "$test_dir/build" --parallel "$jobs"
+ctest --test-dir "$test_dir/build" --parallel "$jobs" --output-on-failure
+cmake -S "$test_dir/rt-carplay-demo" -B "$test_dir/demo-build" "${options[@]}"
+cmake --build "$test_dir/demo-build" --parallel "$jobs"
+python3 "$tree/scripts/host-smoke.py" "$test_dir/demo-build/rt-carplay-demo"

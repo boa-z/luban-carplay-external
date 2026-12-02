@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+tree=$1
+name=$2
+revision=$3
+destination=$4
+checkout="$tree/components/$name"
+
+if [[ ! -e "$checkout/.git" ]] || [[ $(git -C "$checkout" rev-parse HEAD) != "$revision" ]]; then
+    echo "Missing $name at $revision. Run git submodule update --init." >&2
+    exit 1
+fi
+
+work=$(mktemp -d "${destination}.XXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+git -C "$checkout" archive "$revision" | tar -xf - -C "$work"
+shopt -s nullglob
+for change in "$tree/patches/$name/"*.patch; do
+    patch --batch --forward -p1 -d "$work" -i "$change"
+done
+printf '%s\n' "$revision" >"$work/.source-revision"
+mkdir -p "$destination"
+rsync -a --delete --chmod=u=rwX,go=rX "$work/" "$destination/"

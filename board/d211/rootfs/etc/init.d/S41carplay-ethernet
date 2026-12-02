@@ -1,0 +1,38 @@
+#!/bin/sh
+set -eu
+
+case "${1:-}" in
+    start|stop) ;;
+    *) exit 2 ;;
+esac
+
+if [ "$1" = start ]; then
+    ip link set dev lo up
+    mkdir -p /run
+fi
+
+for device in /sys/bus/platform/devices/10280000.ethernet/net/*; do
+    [ -e "$device" ] || continue
+    interface=${device##*/}
+    pidfile=/run/carplay-dhcp-$interface.pid
+    case "$1" in
+        start)
+            if ! ip link set dev "$interface" up; then
+                echo "carplay-ethernet: could not bring up $interface; check GMAC0 and MDIO probe logs" >&2
+                continue
+            fi
+            phy_id=$(cat "$device/phydev/phy_id" 2>/dev/null || true)
+            if [ "$phy_id" != 0x001cc816 ]; then
+                echo "carplay-ethernet: $interface MDIO PHY ${phy_id:-unavailable}; expected RTL8201F (0x001cc816)" >&2
+            else
+                echo "carplay-ethernet: $interface RTL8201F detected; waiting for carrier"
+            fi
+            start-stop-daemon -S -q -o -b -m -p "$pidfile" -x /sbin/udhcpc -- \
+                -f -R -i "$interface" -p "$pidfile" -A 3
+            ;;
+        stop)
+            start-stop-daemon -K -q -p "$pidfile" -x /sbin/udhcpc || true
+            rm -f "$pidfile"
+            ;;
+    esac
+done

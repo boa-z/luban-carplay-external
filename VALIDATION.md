@@ -1,0 +1,111 @@
+# D213 Linux CarPlay 验证
+
+## 支持矩阵
+
+| 能力 | Luban-Lite 参考 | Luban Linux 状态 |
+| --- | --- | --- |
+| Receiver、POSIX、身份和配对存储 | RT-Thread 适配、持久化配对 | Linux 实现和交叉编译完成。服务器验证 75 项 Receiver 测试，另测 RTSP、mDNS、身份复用、并发实例拒绝和退出。 |
+| 有线 CarPlay | USBMUX、Lockdown、NCM | D213ECV-DEMO-V4-0 接入 iPhone 后有线 CarPlay 实测可用，串口确认 iAP2 事件和 `usb0` IPv6 RTSP 就绪。仍有间歇性 USB 枚举 `-71`，拔插稳定性及媒体专项待验收。 |
+| 无线和有线优先 | Realtek/AIC8800、Classic iAP2、AP、重连 | Classic 发现修复后，D213ECV-DEMO-V4-0 和 AIC8800D40 实测可无线连接。日志确认 iAP2 握手、WPA2 关联、DHCP 和 AirPlay iAP2 隧道。新版投屏、重连和有线抢占待实测。 |
+| 视频、显示和触控 | 硬解、VSync、Fusion、全屏、触摸路由 | MPP H.264、DMA-BUF、Framebuffer、异步 VSync、IDR 恢复和 evdev 多点触控已编译。Fusion 已接入 MPP 显示区域及按 VSync 生效的触摸路由。实机合成、30/60 FPS、延迟及长稳待验收。 |
+| 音频 | 主音频、提示音、采集、音频焦点 | ALSA 播放/采集、混音、音频模式及 duck 控制已编译。Siri、电话双工、回声和导航提示待板测。 |
+| Launcher / Phone Hub | 本地主界面、深浅色、媒体、手机状态、导航 | 共用 Dashboard、Phone Hub 卡片、播放信息与进度渲染、连接与恢复按钮、显示设置控件及 Fusion 侧栏。Linux 持久化深浅色及投屏布局。Linux 封面、详细转向、车道及完整系统设置待移植，播放进度随手机提供的数据更新。 |
+| GNSS / 车辆 | iAP2 GNSS 测试源、车辆协议 | 可选串口 GNSS 适配已编译，转发订阅的 GGA/RMC。真实传感器、车速、档位、Vehicle State 尚待接入与验证。 |
+| 网络共享、时间、亮度、系统音量 | 由参考目标配置决定 | AP 仅供 CarPlay 会话。共享上网、系统时钟同步、背光和系统音量设置待集成。 |
+| 固件、恢复、运维 | FULL IMG、A/B OTA、双槽回滚 | SDK 的完整 NAND IMG 及 recovery 已打包；镜像 SHA-256、组件 CRC、分区容量和 ELF 依赖有本地证据。CarPlay 专用 OTA、回滚和掉电恢复待实现或上板测试。 |
+
+## 上板验收
+
+共享页面已在隔离版 Luban-Lite `afcbfb6d` 上以 AIC8800D40 目标运行 `scons -j12`，完成 ELF、NAND IMG 与 OTA CPIO 打包。Linux 开发服务器在独立网络命名空间中启用 loopback multicast 后，完成 75 项 Receiver 测试与 Demo 的 RTSP、mDNS、持久化和退出冒烟测试。Fusion 区域快照通过 ASan/UBSan 测试。两端实际画面对照、Fusion 合成和触摸交接待上板验收。
+
+首轮 D213ECV-DEMO-V4-0 实测已进入 Linux 串口控制台，BlueZ 启动成功，ALSA 进入混音器恢复。CarPlay 服务随后报告 `/var/lib/carplay` 不可用。该镜像的 NAND 根卷启动参数使用内核默认的只读模式，BusyBox init 中的读写重挂载被注释。CarPlay 专用 defconfig 已启用重挂载，构建校验要求它先于服务启动。修复版已在板上确认根卷为 `rw`、状态目录权限为 `0700`、CarPlay 进程运行。冷启动后的身份复用待确认。
+
+旧镜像上可用 `awk '$2 == "/" {print}' /proc/mounts` 查看根卷。如果是 `ro`，用 `mount -o remount,rw /` 重挂载，成功后执行 `/etc/init.d/S98carplay restart`。修复版启动后应看到 `ubi0:rootfs` 为 `rw`，并且应用能创建仅服务账号可访问的 `/var/lib/carplay`。冷重启时核对已有身份是否保留。
+
+修复版完整 NAND IMG 的 SHA-256 为 `ecfa25973c3ac92ad8eb90bf06437a73c44f1a21b8ab6475047a87447a704922`。服务器完成 75 项 Receiver 测试及 Linux 应用冒烟测试。直接从 IMG 抽取的 UBIFS 确认 `inittab` 在 `rcS` 前重挂载根卷，提取的 RISC-V 应用通过 QEMU C906 用户态的 RTSP/mDNS、状态目录创建和错误诊断、实例锁、身份复用和退出测试。
+
+同一轮实测中，`iw list` 显示 `phy0` 及 AP 模式，`/sys/class/bluetooth` 为空。AP 能力来自 Wi-Fi 驱动，蓝牙还需根据实际模组接通 HCI，随后才能测试无线配对。板端可用 `iw dev`、`hciconfig -a`、`ls /dev/ttyS*` 和 `cat /sys/bus/sdio/devices/*/modalias` 识别接口及模组。
+
+板卡和模组已确认为与 Luban-Lite 一致的 D213ECV-DEMO-V4-0 和 AIC8800D40。Luban-Lite 的 D40 使用 BSP 标为 D80 的 SDIO ID `c8a1:0082`，蓝牙使用 UART7、H:4、1.5 Mbps、RTS/CTS 和 PD.3 供电控制。Linux 镜像由 `S39carplay-bt` 在识别到已绑定的 SDIO 模组后调用 BlueZ `btattach`，并在 BlueZ 启动前开始挂接。D40 镜像 SHA-256 为 `30ec9842aeda8cb32f660672e7151b2c2de394a78be2ccb33d2af04af67698b0`。已验证完整镜像以及从其中提取的服务脚本和目标 `btattach`，UART 交互和配对待上板确认。
+
+手工挂接板测已确认 `hci0` 通过 UART 注册，读到控制器地址、ACL/SCO MTU 和功能位。`hciconfig hci0 up` 返回 `ETIMEDOUT`，完整 HCI 初始化待验证。`dmesg | grep -Ei 'hci0|bluetooth|ttyS7|aic8800'` 可提取内核记录的超时 opcode。如果缺少 opcode，可在一次 `hciconfig hci0 up` 前后台启动 `hcidump -i hci0 -t -x`，尝试结束后停止抓取。
+
+实板首个超时为 `0x0c52`（Write Extended Inquiry Response，含 H:4 帧头共 245 字节），随后 `0x0c45`、`0x0c58` 和 `0x1004` 也未应答。已修正 AIC 8250 的 `CRTSCTS` 配置，确保使用 MCR 自动流控且配置完成后不会恢复旧寄存器值。保留全部 HCI 命令和 UART7 DMA。刷入修复版后需冷启动并复测 `hciconfig hci0 up`、`hciconfig hci0 version` 及新的内核日志。
+
+UART 流控修复版已交叉编译并通过完整 NAND IMG 校验，SHA-256 为 `18f7aed1437cdf473f38c8e82718a02cc955a6b3ada39a3fd18f7bcaab244cf3`。HCI 超时是否消失待板测。
+
+原 `demo128_nand` 设备树启用了 USB1 EHCI/OHCI，但缺少指定 USB1 数据脚复用的 `pinctrl-0`。CarPlay 板级补充已绑定原厂 `usb1_pins_a`，与 SDK 的 `d211/demo` 配置一致。插入 U 盘和解锁 iPhone 分别检查 `lsusb`，Apple 厂商 ID 为 `05ac`。若未枚举，采集 `dmesg | grep -Ei 'ehci|ohci|usb [0-9]|10220000|10220400'`，并记录 iPhone 是否充电。以上命令及用于本地比对身份的 `sha256sum` 已随镜像提供。
+
+USB1 引脚修复版完整 NAND IMG 的 SHA-256 为 `7bd819eb47bff1205020d02a1b4f0c62ee74af7596f753ebc5ab7ed9dff23467`。服务器验证了打包设备树中 USB1 控制器到数据脚组的绑定、13 个镜像组件的 CRC 及分区边界。USB 枚举待上板验证。
+
+最新固件的板测中，`hciconfig hci0 up` 成功，`hciconfig hci0 version` 返回 HCI/LMP `0x0d`，本次日志没有先前的 HCI 命令超时。实测覆盖了手动启动控制器；BlueZ 配对、AP 切换及无线会话仍待验证。
+
+USB1 上 EHCI、OHCI 均注册。EHCI 已检测到高速设备，并有一次以 USB 配置 `5`、接口 `2` 注册 `cdc_ncm` 和 `usb0`。其余尝试在地址设置或配置描述符读取时返回 `-71`（`EPROTO`），导致间歇性枚举失败。设备型号、成功枚举时的 `lsusb`、`usb0` IPv6 地址以及 Demo 的会话日志仍待补充。`48MHz clk not found` 是 BSP 对可选时钟的提示，控制器继续初始化。
+
+后续对照确认 U 盘两次成功挂载，iPhone 重试后再次注册 `usb0`，随后记录了 `Lockdown pair failed (-1, )` 和 USB 断开。旧镜像的 `ip` 缺少 `libmnl.so.0`，当时可用 `cat /proc/net/if_inet6` 查看接口地址。新版将库纳入 CarPlay defconfig，构建时校验 `ip`、Wi-Fi 和蓝牙工具的共享库依赖。Lockdown 失败日志会记录当前操作。
+
+D211 板载 RMII GMAC0 沿用原厂设备树和内核驱动，`S41carplay-ethernet` 启动时拉起对应接口。插网线后用 `ip link show` 查看 `LOWER_UP`，需要 DHCP 时对板载接口手动运行 `udhcpc -n -q -i eth0`，以实际接口名替换 `eth0`。USB NCM 验证单独观察 `lsusb`、`ip -6 addr show dev usb0` 及串口应用日志。新镜像的板载链路和 NCM 会话待上板验证。
+
+随后有线 CarPlay 在 D213ECV-DEMO-V4-0 上实测可用。串口先记录一次配置描述符读取失败 `-71`，随后记录有线 iAP2 事件和 `RTSP ready on usb0 [fe80:0000:0000:0000:dcb5:4fff:fe73:ddfc]:7000`。该结果确认本次无线发现修复之前的有线连接基线，连续拔插及 USB 错误复现仍待验证。
+
+同一固件的无线测试中，串口记录 `AP-ENABLED`、`RTSP ready on wlan0`、DHCP、RFCOMM 及配对窗口就绪，iPhone 仍搜不到设备。CarPlay 板级配置现明确启用 BlueZ 双模和免提设备分类。BlueZ 通过内核管理接口在 Classic EIR 发布 Luban-Lite 的四个发现 UUID，SDP 保持 iAP2 RFCOMM 服务 UUID。hostapd 保留显式配置的 Apple Vendor IE，避免 SDK 的 Android 属性回退覆盖它。修复版需要重新上板确认空口发现及配对。
+
+1. 核对丝印 **D213ECV-DEMO-V4-0**、128 MiB SPI NAND 和 2 KiB/128 KiB 几何。保留原固件和配对数据备份，用 SDK 的烧录工具写入通过 `sha256sum -c SHA256SUMS` 的完整 `.img`。完整烧录会重写 Linux 根文件系统。记录镜像哈希、板卡版本、无线模组和 iPhone/iOS 版本。
+2. 接入板上的串口控制台，记录 OpenSBI、U-Boot、Linux 和服务启动。检查 `dmesg`、`cat /proc/mtd`、`cat /proc/mounts`、`cat /etc/config/linux.config`。确认 UBI 根卷、`/dev/i2c-0`、`/dev/fb0`、`/dev/input/event*` 和 ALSA 设备。MFi 位于参考板的 PD.6/PD.7 I²C0，器件地址为 `0x10`。对比上电和冷重启后 `/var/lib/carplay` 的权限及身份是否保留。
+3. 使用 USB1 主机口和数据线接入解锁 iPhone，确认信任提示和 `RTSP ready on …`。检查 USB 配置、`ip -6 addr`、屏幕、单双指操作、电话和 Siri 麦克风、导航提示与音乐混音。测试拔插、锁屏、重连及多次服务重启。SDK 板级默认将 USB0 用于设备侧功能。
+4. 无线验收时拔掉手机 USB，冷启动。串口出现 `Bluetooth pairing available for 120 seconds` 后，立即运行 `bluetoothctl show` 和 `hciconfig hci0`。预期名称为 `Luban CarPlay`，BlueZ 显示 `Powered: yes`、`Discoverable: yes`、`Pairable: yes`，HCI 显示 `UP RUNNING PSCAN ISCAN`。用 iPhone 的「设置 → 通用 → CarPlay」搜索，在两端确认相同的配对码。若 CarPlay 列表为空，可检查「设置 → 蓝牙」是否看到 `Luban CarPlay`。窗口到期可用 Phone Hub 的 `Connect phone` 重新打开。Wi-Fi 默认使用 `wlan0`，地址为 `192.168.74.1/24`，信道为 6，DHCP 租约范围为 `.20` 至 `.39`。网口名不同时可写入 `/etc/carplay/ap-interface` 后重启服务。每台设备的随机 WPA2 密钥与 SSID 标识保存在 `/var/lib/carplay/ap.seed`。配对成功后复测 AP 接入、重连、有线优先及拔线恢复无线。
+5. `/etc/carplay/arguments` 支持按行覆盖应用参数。自管 AP 时提供 `--wired`、`--wireless`、AP 接口名、`--ap-config` 和 hostapd 配置的绝对路径，另行启动 DHCP。使用 `/etc/init.d/S20carplay restart` 应用设置。若板上连接 GNSS，在参数中提供 `--gnss` 和串口路径，每项一行。GNSS 输入使用 9600 baud、NMEA GGA/RMC。连接时检查手机订阅及实际位置，断开时检查旧会话清理。
+6. 分别测试 `--fps 30` 和 `--fps 60`，记录有效帧率、投屏延迟、CPU、RSS、内核 CMA 余量、首帧时间和音频断流。持续连接并记录热启动、断电重启、媒体过载及 USB/无线交替。长稳通过条件由硬件数据确认。升级验证包括掉电、回滚和数据保留，当前发布入口生成的是全量 NAND 镜像。
+
+服务将日志输出到串口控制台。停止服务使用 `/etc/init.d/S20carplay stop`。需要独立诊断时可运行 `rt-carplay-demo --headless --lan lo --state-dir /tmp/carplay-diag`，该模式提供本机 RTSP 与 mDNS 诊断。
+
+## 认证配置验收
+
+1. 刷写前执行 `sha256sum -c SHA256SUMS`，核对 Manifest 的 `wireless_module` 和 `authentication_profile`。开机执行 `cat /usr/share/carplay/radio /usr/share/carplay/auth-profile`，确认与板上模组和预期认证方式一致。
+2. 硬件版使用装有芯片的 D213。检查有线首次信任、拔插重连和无线首次配对、冷启动自动重连。新版日志应有 `MFi hardware provider ready`，然后检查 iAP2 认证完成、RTSP 会话和投屏首帧。需要验证 MFi 2.0C 和 3.0 时分别使用对应芯片。
+3. 将软件版刷到无芯片的同型号开发板。对于公开镜像，首次启动先留空身份目录，确认 Launcher 可操作，串口报告软件认证不可用。将设备获授权的 AuthV3 `certificate.p7b` 和 `identity.pk8` 部署到 `/var/lib/carplay-mfi`，目录权限 `0700`，文件属主 `root`，私钥权限 `0600`，然后运行 `/etc/init.d/S20carplay restart`。对于 Manifest 标记 `authentication_identity_embedded: true` 的私有镜像，刷写完整 NAND 镜像后直接检查启动日志。两种镜像都应确认 `MFi software provider ready (protocol 3)`，再分别验证有线和无线首次连接、重新连接及有线优先切换。
+4. 两种配置分别验证音乐、Siri 与麦克风、拨打电话、两点触控、Now Playing 和导航。记录首次 iAP2 认证完成、MFiSAP 响应和首帧时刻，以便区分认证、配对和媒体延时。软件身份、AirPlay/USB 配对数据及蓝牙绑定各自备份到受控介质，重新刷入完整镜像后分别恢复。
+5. Linux PC 可用 `rt-carplay-demo --headless --lan lo --i2c /nonexistent --mfi-mode software --mfi-protocol 3 --mfi-cert certificate.p7b --mfi-key identity.pk8 --state-dir /tmp/carplay-auth` 验证启动和监听。合成身份可用于 SDK 和 Demo 的 Host 测试。iPhone 互操作使用板上授权身份、USB 或可用的 Wi-Fi/蓝牙服务验证。
+
+RTL8733BS 首次上板时，确认模组的 SDIO ID 为 `024c:b733` 或 `024c:b73a`。用 `dmesg` 检查 SDIO WLAN 绑定、`iw dev` 检查 `wlan0`，用 `hciconfig hci0 version` 确认 UART H5 和蓝牙固件加载，再测试 AP、Classic 发现与 iPhone 重连。现有用户报告的有线、无线实测基线使用 AIC8800D40。
+
+## 启动性能
+
+1. 同一块 D213ECV-DEMO-V4-0 上分别刷入基线和候选固件。记录镜像 SHA-256、配对和 AP 缓存状态、iOS 版本。每种配置冷启动至少五次，分别测量空载、已配对有线插机启动、已配对无线自动连接。首次建种和首次信任另行记录。
+2. 从重新上电开始采集 UART，并用同一时间基准记录电源边沿、SPL/U-Boot、屏幕第一次出现 Launcher、首次触摸响应。板端运行 `carplay-boot-report`，每次输出保存到独立文件。旧固件使用相同外部测量和 `dmesg`，需要比较内部就绪点时在基线上加入同位置的采样。
+3. 主机执行 `python3 carplay/scripts/boot-report.py --before before/*.log --after after/*.log`。工具分别显示 Linux 时钟和根据原厂 4 MHz GTC 换算的冷启动 POR 估计。用外部电源边沿校验 POR 估计，SPL/U-Boot 分段以 UART 或逻辑分析仪为准。
+
+| 标记 | 采样条件 |
+| --- | --- |
+| `rootfs-mounted` / `rootfs-init` | Kernel 完成根卷挂载 / BusyBox 进入 CarPlay init 脚本 |
+| `hmi-framebuffer` / `hmi-touch` | LVGL 第一帧最后一块写入 framebuffer / 打开并识别触摸设备 |
+| `wifi-netdev` / `wifi-ap` / `wifi-address` | WLAN 接口出现 / hostapd 控制面确认 AP 已启用 / AP 地址配置成功 |
+| `bluetooth-powered` / `bluetooth-profile` / `wireless-pairing` | BlueZ 电源请求成功 / RFCOMM 注册成功 / 进入可发现配对窗口 |
+| `usb-watch` / `usb-phone` | libusb 接收设备事件或进入扫描 / Apple USB 设备打开成功 |
+| `*-listener` / `wireless-mdns` | RTSP 可以监听 / mDNS 加入接口并启动 |
+| `*-session` / `*-video` / `*-presentation` | 手机输入事件通道建立 / MPP 可用帧 / 应用切换到实际投屏布局 |
+
+标记保存每次开机首次达到的时刻，应用重启继续使用同一份记录。屏幕点亮、触摸交互、iPhone DHCP 获租、音视频流畅度用实机观察确认。停止并恢复 `S40bluetooth`、拔插网线、拔插 iPhone，确认 Launcher 持续工作且连接可以恢复。空载与故障组分别记录，缺失阶段在汇总里显示 `—`。
+
+进一步分解早期启动时，可以临时增加 `initcall_debug`，采集驱动初始化区间；用外部时间戳比较 SPI NAND 读取、UBI attach、Kernel 入口和首个用户态进程。量产配置保留当前 NAND 布局和启动链。Bootloader 已使用无交互延时配置，调整镜像压缩或 UBI 扫描前应同时测量启动成功率和恢复启动。
+
+## USB 配对、持久化与以太网
+
+- 比较 `carplay-pair` 串口记录。`drbg-seed`、`rsa-host`、`rsa-root`、`certificates-pem` 单独计时。`prepared-rsa-wait` 是插机后等待后台任务的剩余时间。`Pair` 包含 iPhone 响应时间，首配对比较时记录用户确认时刻。另看 `usbmux-start`、`cache-load`、`cache-save`、`SessionTLS`、`StartService` 和可能出现的 `ServiceTLS`。
+- 首次配对用尚未信任本机的测试 iPhone。Linux 首次启动无 USB 缓存时，测试一组开机后立即插线，另一组等后台 RSA 完成再插线。可设置环境变量 `CARPLAY_SYNC_PAIR_KEYS=1` 用同一二进制测同步路径。比较拔插、断电重启和一次保留状态的升级后，确认 `cache-load result=0`、`resume result=0` 且没有新的 `rsa-host`/`rsa-root`。恢复被 iPhone 撤销的信任时，重新确认手机弹窗，再次拔插验证新记录复用。
+- RSA 仍使用 2048 位和 65537，同一套临时密钥用一次并保留在内存。Mbed TLS CTR_DRBG 由平台安全随机源播种。Linux CE 提供已有密钥的 RSA 运算接口。当前私钥生成、素数测试仍走标准 Mbed TLS 路径，以板端分项结果决定是否测试大整数编译选项。
+- `/var/lib/carplay` 保存 USB Pair Record、AirPlay 身份、无线 AP 凭据和 Launcher 设置，`/var/lib/bluetooth` 保存 BlueZ 绑定。更新根卷前停止 `S20carplay` 和 `S40bluetooth`，用 `tar` 把两目录备份到受控介质。原厂整包刷机会覆盖 RootFS。新固件停服务后恢复归档并保留目录 `0700`、文件私有权限，再冷启验证。归档含私钥和 AP 密码，应限制访问。兼容升级沿用 `RCPUSB01` 记录格式以及相同目标 ABI。
+- 开机插网线并在 `ip link show eth0` 检查 `LOWER_UP`，随后用 `ip -4 addr show dev eth0`、`ip route` 检查 DHCP，测试拔插后获租和访问 LAN。若仍出现 `NO-CARRIER` 或 `Master/Slave resolution failed`，采集 `cat /sys/bus/mdio_bus/devices/*/phy_id`、`dmesg | grep -Ei 'aicmac|phy|eth0'`，测 PE10 25 MHz 和 PE6 复位释放。`usb0` 的 IPv6 link-local、LAN 的 DHCP 和 `wlan0` 的 CarPlay AP 应分别验证。
+- 开机先看 boot logo 和 Launcher 是否连续可见。两系统分别测试设置中的背光、音量、麦克风静音、语言、外观、30/60 FPS 和 Fusion 切换。重启验证偏好。投屏后用 iPhone 上的 OEM 图标或 Fusion 返回按钮回到 Launcher，再从 Phone Hub 恢复并验证触摸。记录有线优先切换、Siri、音乐、通话及连续拔插。
+
+在有线和无线连接中各验证一次自动投屏、返回及恢复。连接后预期依次出现 RTSP TCP、RECORD、事件和视频就绪的状态变化，以及 `display Fusion` 或 `display Fullscreen`。Fusion 可点右栏 `Dashboard` 返回。Fullscreen 从 CarPlay 应用列表点 `rt-carplay`，预期串口打印 `phone requested host UI` 并显示 Dashboard。随后在 Phone Hub 点击 `Resume CarPlay`，采集 `projection resume rc=` 和 `display` 日志。切换 Settings → Display → CarPlay display 后再次恢复，最后冷启动验证投屏布局与蓝牙配对保留。若旧关联没有显示 OEM 图标，重新建立 CarPlay 关联后复测。
+
+验证端点切换时，先连接无线 CarPlay，在 Fusion 或全屏中按住投屏区域，同时插入 USB。等待 `RTSP ready on usb0` 后抬手，再用新触点操作。随后拔掉 USB 并复测无线重连，检查新会话是否出现误触或无法点击。播放有时长信息的曲目，回到 Phone Hub，检查暂停、恢复和切歌时进度显示是否及时更新。记录 `RTSP ready`、`RTSP tcp=`、`projection` 和 `display` 串口日志，注明每次操作前后的投屏模式。
+
+在 1024×600 面板上，各用有线和无线连接验证 Fullscreen 和 Fusion 间的双向切换。切换时会重建投屏会话。检查 `RTSP ready` 分别报告 `1024x600` 和 `768x600`，再用 `video source` 核对 iPhone 实际发送的尺寸。Fusion 下应看到 `viewport 768x600` 和等高的投屏输出。点测画面四角和中线，最后用 60 FPS 复测同样的操作。
+
+无线首配对测试先拔掉 USB，从 Launcher 打开配对窗口，保留从操作前到结果的完整串口日志。检查 `Bluetooth pairing`、`Bluetooth RFCOMM`、`wireless iAP2`、`pair_setup`、`pair_verify`、`auth_setup`、`RTSP tcp=` 和 `wireless setup timed out`，并记录是否出现 iPhone 确认、`AP-STA-CONNECTED` 和 DHCP ACK。成功后冷启并复测自动重连，保留此前绑定。首配对失败时记录当次最后达到的阶段和手机提示。
+
+AIC8800D40 基线已在冷启动后成功进入无线 Fusion，iPhone 视频源和显示区域均为 768×600，监听配置为 60 FPS。同次连接的首次 Pair-Setup 期间出现重复邀请，随后 TCP 断开，第二条 TCP 连接完成认证。候选固件在 RTSP TCP 已接入时暂停邀请，连接断开后恢复到期的重试。RTC 无关的 `RFCOMM to event` 日志按单调时钟记录传输交接耗时。分别做 5 次已配对冷启动和 5 次首次配对，记录成功次数、RFCOMM 到事件通道耗时、是否出现重复握手，以及 Fusion 首帧。首次配对应另记用户确认耗时。
+
+以太网候选固件将 PE6 从 GMAC 复用中移出，由 Linux MDIO 在识别 PHY 前执行低电平复位。保留 PE10 的 25 MHz 参考输出和 PE3 的 RMII 外部参考输入。冷启动后执行 `cat /sys/class/net/eth0/phydev/phy_id`、`cat /sys/class/net/eth0/carrier` 和 `ip -4 addr show dev eth0`。插线时预期依次看到 RTL8201F `0x001cc816`、carrier `1` 和 DHCP 地址。若任一步失败，保存 `carplay-ethernet` 串口日志及 `dmesg | grep -Ei 'aicgmac|mdio|phy|eth0'`。PHY 识别和链路恢复以真机结果为准。

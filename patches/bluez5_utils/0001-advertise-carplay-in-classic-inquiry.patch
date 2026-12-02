@@ -1,0 +1,59 @@
+Publish the Luban-Lite Classic Bluetooth inquiry UUIDs when its iAP2
+RFCOMM profile is registered. Keep the announcement UUIDs in the kernel
+EIR list only. The iAP2 RFCOMM service retains its own SDP UUID.
+
+--- a/src/adapter.c
++++ b/src/adapter.c
+@@ -1187,6 +1187,32 @@ static int uuid_cmp(const void *a, const void *b)
+ 
+ 	return sdp_uuid_cmp(&rec->svclass, uuid);
+ }
++
++static bool update_carplay_eir(struct btd_adapter *adapter, const uuid_t *service,
++								bool enable)
++{
++	static const char * const inquiry_uuids[] = {
++		"00000000-deca-fade-deca-deafdecacafe",
++		"02030302-1d19-415f-86f2-22a2106a0a77",
++		"2d8d2466-e14d-451c-88bc-7301abea291a",
++		"ec884348-cd41-40a2-9727-575d50bf1fd3",
++	};
++	uuid_t uuid;
++	size_t index;
++
++	bt_string2uuid(&uuid, "00000000-deca-fade-deca-deafdecacaff");
++	if (sdp_uuid_cmp(service, &uuid) != 0)
++		return false;
++
++	for (index = 0; index < G_N_ELEMENTS(inquiry_uuids); index++) {
++		bt_string2uuid(&uuid, inquiry_uuids[index]);
++		if (enable)
++			add_uuid(adapter, &uuid, 0);
++		else
++			remove_uuid(adapter, &uuid);
++	}
++	return true;
++}
+ 
+ static void adapter_service_insert(struct btd_adapter *adapter, sdp_record_t *rec)
+ {
+@@ -1218,6 +1244,8 @@ static void adapter_service_insert(struct btd_adapter *adapter, sdp_record_t *rec)
+ 
+ 	if (new_uuid) {
+ 		uint8_t svc_hint = get_uuid_mask(&rec->svclass);
++		if (update_carplay_eir(adapter, &rec->svclass, true))
++			svc_hint = 0x24;
+ 		add_uuid(adapter, &rec->svclass, svc_hint);
+ 	}
+ 
+@@ -1252,7 +1280,9 @@ void adapter_service_remove(struct btd_adapter *adapter, uint32_t handle)
+ 	adapter->services = sdp_list_remove(adapter->services, rec);
+ 
+-	if (sdp_list_find(adapter->services, &rec->svclass, uuid_cmp) == NULL)
++	if (sdp_list_find(adapter->services, &rec->svclass, uuid_cmp) == NULL) {
++		update_carplay_eir(adapter, &rec->svclass, false);
+ 		remove_uuid(adapter, &rec->svclass);
++	}
+ 
+ 	remove_record_from_server(rec->handle);
+ }

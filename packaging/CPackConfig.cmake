@@ -1,0 +1,8 @@
+set(CPACK_GENERATOR "DEB")
+set(CPACK_PACKAGE_NAME "rt-carplay-demo")
+set(CPACK_PACKAGE_CONTACT "boa-z <boa-z@outlook.com>")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Experimental Linux CarPlay receiver for USB, LAN and BlueZ")
+set(CPACK_PACKAGE_DESCRIPTION "Native Linux receiver with USB, ALSA and BlueZ integration for CarPlay development.")
+set(CPACK_DEBIAN_PACKAGE_SECTION "net")
+set(CPACK_DEBIAN_FILE_NAME "DEB-DEFAULT")
+set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)

@@ -1,0 +1,77 @@
+#!/bin/sh
+set -eu
+
+pid=/run/carplay-bt.pid
+uart=/dev/ttyS7
+
+reset_realtek() {
+    for rfkill in /sys/class/rfkill/rfkill*; do
+        if grep -qx bluetooth "$rfkill/name" 2>/dev/null; then
+            printf '1\n' >"$rfkill/soft" || return 1
+            usleep 300000
+            printf '0\n' >"$rfkill/soft" || return 1
+            usleep 500000
+            return 0
+        fi
+    done
+    return 1
+}
+
+attach() {
+    IFS= read -r radio </usr/share/carplay/radio
+    case "$radio" in
+        aic8800d40)
+            modalias='vC8A1d0082$'
+            set -- /usr/bin/btattach -B "$uart" -P h4 -S 1500000
+            ;;
+        rtl8733bs)
+            modalias='v024Cd(B733|B73A)$'
+            set -- /usr/bin/carplay-rtk-hciattach -n -t 20 "$uart" rtk_h5
+            ;;
+        *) echo "carplay-bt: unknown wireless module $radio" >&2; return 2 ;;
+    esac
+    child=
+    trap '[ -z "$child" ] || { kill "$child" 2>/dev/null || :; wait "$child" || :; }; rm -f "$pid"; exit 0' TERM INT
+    while :; do
+        for device in /sys/bus/sdio/devices/*; do
+            if [ -c "$uart" ] && [ -L "$device/driver" ] &&
+                grep -Eqi "$modalias" "$device/modalias" &&
+                [ -e /sys/class/net/wlan0 ]; then
+                if [ "$radio" = rtl8733bs ] && ! reset_realtek; then
+                    echo 'carplay-bt: cannot reset RTL8733BS through board rfkill' >&2
+                    sleep 2
+                    break
+                fi
+                echo "carplay-bt: attaching $radio on $uart"
+                "$@" &
+                child=$!
+                wait "$child" || :
+                child=
+                sleep 2
+                break
+            fi
+        done
+        usleep 200000
+    done
+}
+
+stop() {
+    start-stop-daemon -K -q -o -p "$pid" -x /bin/sh
+    for attempt in 1 2 3; do
+        if ! start-stop-daemon -K -q -t -p "$pid" -x /bin/sh; then
+            rm -f "$pid"
+            return 0
+        fi
+        sleep 1
+    done
+    echo 'carplay-bt: btattach did not stop within 3 seconds' >&2
+    return 1
+}
+
+case "${1:-}" in
+    start) start-stop-daemon -S -q -o -b -m -p "$pid" -x /bin/sh -- "$0" attach ;;
+    attach) attach ;;
+    stop) stop ;;
+    restart) stop && start ;;
+    *) exit 2 ;;
+esac

@@ -1,0 +1,53 @@
+&i2c0 {
+	status = "okay";
+};
+
+&usbh1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&usb1_pins_a>;
+};
+
+&gmac0 {
+	/delete-property/ phy-reset-gpios;
+	assigned-clocks = <&cmu CLK_OUT2>;
+	assigned-clock-rates = <25000000>;
+};
+
+&gmac0_local_pins {
+	pins {
+		pinmux = <AIC_PINMUX('E', 0, 6)>, <AIC_PINMUX('E', 1, 6)>,
+			 <AIC_PINMUX('E', 2, 6)>, <AIC_PINMUX('E', 3, 6)>,
+			 <AIC_PINMUX('E', 4, 6)>, <AIC_PINMUX('E', 5, 6)>,
+			 <AIC_PINMUX('E', 7, 6)>, <AIC_PINMUX('E', 8, 6)>,
+			 <AIC_PINMUX('E', 9, 6)>;
+	};
+};
+
+&gmac0_mdio {
+	reset-gpios = <&gpio_e 6 GPIO_ACTIVE_LOW>;
+	reset-delay-us = <50000>;
+	reset-post-delay-us = <50000>;
+};
+
+&pwm3_pins_d {
+    pins {
+        pinmux = <AIC_PINMUX('C', 7, 7)>;
+    };
+};
+
+&pwm {
+    status = "okay";
+    pwm3 {
+        aic,action1 = "none", "none", "none", "low", "none", "high";
+    };
+};
+
+&backlight {
+    status = "okay";
+    default-brightness-level = <7>;
+};
+
+&{/panel_lvds} {
+    /delete-property/ enable-gpios;
+    backlight = <&backlight>;
+};

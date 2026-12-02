@@ -1,0 +1,8 @@
+#!/bin/sh
+
+printf 'boot_id %s\n' "$(cat /proc/sys/kernel/random/boot_id)"
+for stage in /run/carplay-boot/*; do
+    [ -s "$stage" ] || continue
+    printf 'carplay-boot %s %s\n' "${stage##*/}" "$(cat "$stage")"
+done
+dmesg | grep -E 'Linux version |VFS: Mounted root |Run /sbin/init as init process' || :

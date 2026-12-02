@@ -1,0 +1,115 @@
+#!/bin/sh
+set -eu
+umask 077
+
+interface=$2
+case "$interface" in
+    ''|*[!a-zA-Z0-9_.-]*|[-.]*) exit 2 ;;
+esac
+[ "${#interface}" -lt 16 ]
+runtime=/run/carplay
+state=/var/lib/carplay
+control=$runtime/hostapd
+address=192.168.74.1/24
+
+if [ "$1" = prepare ]; then
+    mkdir -p -m 700 "$runtime" "$state"
+    if [ ! -f "$state/ap.seed" ]; then
+        seed=$(hexdump -v -n28 -e '1/1 "%02x"' /dev/random)
+        [ "${#seed}" -eq 56 ]
+        printf '%s\n' "$seed" > "$state/ap.seed.tmp"
+        sync "$state/ap.seed.tmp"
+        mv -f "$state/ap.seed.tmp" "$state/ap.seed"
+        sync "$state"
+    fi
+    IFS= read -r seed < "$state/ap.seed"
+    case "$seed" in ''|*[!0-9a-f]*) exit 1 ;; esac
+    [ "${#seed}" -eq 56 ]
+    cat > "$runtime/hostapd.conf.tmp" <<EOF
+interface=$interface
+driver=nl80211
+ctrl_interface=$control
+ssid=Luban-CarPlay-$(printf %.8s "$seed")
+hw_mode=g
+channel=6
+wmm_enabled=1
+wpa=2
+wpa_key_mgmt=WPA-PSK
+rsn_pairwise=CCMP
+wpa_passphrase=${seed#????????}
+vendor_elements=dd0800a0400000020022
+EOF
+    mv -f "$runtime/hostapd.conf.tmp" "$runtime/hostapd.conf"
+    cat > "$runtime/udhcpd.conf" <<EOF
+interface $interface
+start 192.168.74.20
+end 192.168.74.39
+max_leases 20
+opt subnet 255.255.255.0
+opt lease 3600
+lease_file $runtime/udhcpd.leases
+pidfile $runtime/udhcpd.pid
+EOF
+    : > "$runtime/udhcpd.leases"
+    exit
+fi
+[ "$1" = run ]
+
+hostapd_pid=
+dhcp_pid=
+control_pid=
+address_added=
+cleanup() {
+    if [ -n "$address_added" ]; then
+        ip addr del "$address" dev "$interface" 2>/dev/null || :
+        address_added=
+    fi
+    for child in "$control_pid" "$dhcp_pid" "$hostapd_pid"; do
+        if [ -n "$child" ]; then
+            kill -TERM "$child" 2>/dev/null || :
+            wait "$child" || :
+        fi
+    done
+    dhcp_pid=
+    hostapd_pid=
+    control_pid=
+}
+trap 'cleanup; exit 0' TERM INT
+
+while :; do
+    if [ ! -e "/sys/class/net/$interface" ]; then
+        usleep 200000
+        continue
+    fi
+    /usr/libexec/carplay-boot-mark wifi-netdev
+    if "$0" prepare "$interface"; then
+        echo "carplay: starting managed wireless AP on $interface"
+        hostapd "$runtime/hostapd.conf" &
+        hostapd_pid=$!
+        for attempt in $(seq 100); do
+            kill -0 "$hostapd_pid" 2>/dev/null || break
+            [ ! -S "$control/$interface" ] || break
+            usleep 50000
+        done
+        if [ -S "$control/$interface" ]; then
+            hostapd_cli -p "$control" -i "$interface" wait_enabled >/dev/null &
+            control_pid=$!
+            if wait "$control_pid"; then
+                control_pid=
+                /usr/libexec/carplay-boot-mark wifi-ap
+                if ip addr add "$address" dev "$interface"; then
+                    address_added=yes
+                    udhcpd -f "$runtime/udhcpd.conf" &
+                    dhcp_pid=$!
+                    /usr/libexec/carplay-boot-mark wifi-address
+                    wait -n "$hostapd_pid" "$dhcp_pid" || :
+                fi
+            fi
+            control_pid=
+        fi
+        cleanup
+    else
+        echo "carplay: could not configure managed wireless AP on $interface" >&2
+    fi
+    sleep 3
+done

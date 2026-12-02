@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=${CARPLAY_SDK_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)}
+if [[ ! -f "$root/package/Makefile.sdk" ]]; then
+    echo 'CarPlay: set CARPLAY_SDK_ROOT to the Luban CarPlay SDK checkout' >&2
+    exit 2
+fi
+cd "$root"
+baseline=42fe3bc9e26ff28f9fdc2147b7a497dbbf8fd3a5
+
+if [[ ${1:-} == --fetch ]]; then
+    git fetch upstream master
+    shift
+fi
+ref=${1:-refs/remotes/upstream/master}
+git merge-base --is-ancestor "$baseline" HEAD
+git merge-base --is-ancestor "$baseline" "$ref"
+printf 'SDK baseline %s\nCandidate %s\n' "$baseline" "$(git rev-parse "$ref")"
+printf '\nSDK revisions since merge base\n'
+git log --oneline "HEAD..$ref"
+printf '\nLocal changes to SDK files since merge base\n'
+git diff --stat "$(git merge-base HEAD "$ref")" -- package source target tools
+printf '\nSDK changes to build integration, board and USB paths\n'
+git diff --stat "HEAD...$ref" -- package target/d211 source/linux-5.10/drivers/usb source/uboot-2021.10

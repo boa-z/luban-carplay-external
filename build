@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PYTHONDONTWRITEBYTECODE=1
+
+tree=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+mode=${1:-firmware}
+jobs=${JOBS:-8}
+sdk=${CARPLAY_SDK_ROOT:-$(dirname -- "$tree")}
+if [[ "$mode" == package-linux ]]; then
+    exec bash "$tree/scripts/package-linux" "${CARPLAY_OUTPUT:-$tree/output/linux-package}" "$jobs"
+fi
+if [[ "$mode" == host-test ]]; then
+    if [[ -f "$sdk/package/Makefile.sdk" ]]; then
+        host_output="$sdk/output/carplay-host"
+    else
+        host_output="$tree/output/carplay-host"
+    fi
+    exec bash "$tree/scripts/host-test" "${CARPLAY_OUTPUT:-$host_output}" "$jobs"
+fi
+case "$mode" in
+    configure|app|firmware|firmware-private) ;;
+    *) echo 'Usage: build [configure|app|firmware|firmware-private|host-test|package-linux]' >&2; exit 2 ;;
+esac
+if [[ ! -f "$sdk/package/Makefile.sdk" ]]; then
+    echo 'CarPlay: set CARPLAY_SDK_ROOT to the Luban CarPlay SDK checkout' >&2
+    exit 2
+fi
+root=$(cd -- "$sdk" && pwd -P)
+cd "$root"
+default_auth_profile=hardware
+if [[ "$mode" == firmware-private ]]; then
+    default_auth_profile=software
+fi
+export CARPLAY_AUTH_PROFILE=${CARPLAY_AUTH_PROFILE:-$default_auth_profile}
+case "$CARPLAY_AUTH_PROFILE" in
+    hardware) auth_suffix= ;;
+    software) auth_suffix=-software ;;
+    *) echo 'CARPLAY_AUTH_PROFILE must be hardware or software' >&2; exit 2 ;;
+esac
+radio=${CARPLAY_RADIO:-aic8800d40}
+case "$radio" in
+    aic8800d40) radio_suffix= ;;
+    rtl8733bs) radio_suffix=-rtl8733bs ;;
+    *) echo 'CARPLAY_RADIO must be aic8800d40 or rtl8733bs' >&2; exit 2 ;;
+esac
+out=${CARPLAY_OUTPUT:-$root/output/d211-carplay$radio_suffix$auth_suffix}
+[[ "$out" = /* ]] || out="$root/$out"
+config=d211_demo128_nand_carplay_${radio}_defconfig
+radio_option=BR2_CARPLAY_RADIO_${radio^^}=y
+
+unset CARPLAY_PRIVATE_MFI_DIR
+if [[ "$mode" == firmware-private ]]; then
+    if [[ "$CARPLAY_AUTH_PROFILE" != software || -n ${CARPLAY_OUTPUT:-} || $# != 2 ]]; then
+        echo 'Usage: carplay/build firmware-private /absolute/identity-directory (software profile, fixed output)' >&2
+        exit 2
+    fi
+    if [[ ${CI:-} == true || $2 != /* || ! -d $2 ]]; then
+        echo 'CarPlay: private firmware requires a local build and an absolute identity directory' >&2
+        exit 2
+    fi
+    export CARPLAY_PRIVATE_MFI_DIR
+    CARPLAY_PRIVATE_MFI_DIR=$(cd -- "$2" && pwd -P)
+    sh "$tree/scripts/private-mfi" "$CARPLAY_PRIVATE_MFI_DIR"
+    out+=-private
+    mode=firmware
+fi
+
+mkdir -p "$root/output"
+exec 9>"$root/output/.carplay-build.lock"
+flock 9
+if [[ -n ${CARPLAY_PRIVATE_MFI_DIR:-} ]]; then
+    if [[ $(realpath -m -- "$out") != "$out" || ( -e $out && ! -O $out ) ]]; then
+        echo 'CarPlay: private output must be a local directory owned by the builder' >&2
+        exit 2
+    fi
+    install -d -m 0700 "$out"
+    touch "$out/.carplay-private"
+elif [[ -e $out/.carplay-private ]]; then
+    echo 'CarPlay: regular builds cannot reuse a private firmware output directory' >&2
+    exit 2
+else
+    mkdir -p "$out"
+fi
+args=("O=$out" "LUBAN_EXTERNAL=$tree")
+if [[ "$radio" == aic8800d40 && -f "$out/.defconfig_file" ]] &&
+   [[ $(<"$out/.defconfig_file") == "$tree/target/configs/d211_demo128_nand_carplay_defconfig" ]]; then
+    printf '%s\n' "$tree/target/configs/$config" >"$out/.defconfig_file"
+fi
+if [[ -f "$out/.config" ]] && grep -q '^BR2_CARPLAY_RADIO_.*=y$' "$out/.config" &&
+   ! grep -qx "$radio_option" "$out/.config"; then
+    echo "CarPlay: $out belongs to a different wireless module. Select a separate output directory." >&2
+    exit 2
+fi
+if [[ "$mode" == configure || ! -f "$out/.config" || "$tree/target/configs/$config" -nt "$out/.config" ]] ||
+   ! grep -qx "$radio_option" "$out/.config"; then
+    make "${args[@]}" "$config"
+fi
+grep -qx "$radio_option" "$out/.config"
+
+refresh_package() {
+    local package=$1 fingerprint=$2
+    local record="$out/.carplay-$package"
+    if [[ -d "$out/build" ]] && compgen -G "$out/build/$package-*/.stamp_configured" >/dev/null &&
+       [[ ! -f "$record" || $(<"$record") != "$fingerprint" ]]; then
+        make "${args[@]}" ".hidden-$package-clean-for-reconfigure"
+        make "${args[@]}" "-j$jobs" "$package"
+        printf '%s\n' "$fingerprint" > "$record"
+    fi
+}
+
+if [[ "$mode" == app || "$mode" == firmware ]]; then
+    app_inputs=$({ printf '%s\n' "$CARPLAY_AUTH_PROFILE";
+        sha256sum "$tree"/patches/*/*.patch "$tree"/scripts/prepare-{component,lvgl} \
+            "$tree"/package/rt-carplay-demo/*.mk "$out/.config"; } | sha256sum)
+    refresh_package rt-carplay-demo "$app_inputs"
+fi
+if [[ "$mode" == firmware ]]; then
+    for package in bluez5_utils hostapd; do
+        patch_inputs=$(sha256sum "$tree"/patches/"$package"/*.patch | sha256sum)
+        record="$out/.carplay-$package"
+        if [[ ! -f "$record" || $(<"$record") != "$patch_inputs" ]]; then
+            make "${args[@]}" "$package-distclean"
+            make "${args[@]}" "-j$jobs" "$package"
+            printf '%s\n' "$patch_inputs" > "$record"
+        fi
+    done
+    kernel_inputs=$({ git rev-parse HEAD; git diff HEAD -- source/linux-5.10 package/linux;
+        sha256sum "$tree/board/d211/"*.fragment "$out/.config"; } | sha256sum)
+    uboot_inputs=$({ printf '%s\n' "$tree"; git rev-parse HEAD; git diff HEAD -- source/uboot-2021.10 package/uboot target/d211;
+        sha256sum "$tree/external.mk" "$tree/board/d211/carplay.dtsi" "$out/.config"; } | sha256sum)
+    refresh_package linux "$kernel_inputs"
+    refresh_package uboot "$uboot_inputs"
+fi
+case "$mode" in
+    app)
+        make "${args[@]}" "-j$jobs" rt-carplay-demo
+        printf '%s\n' "$app_inputs" > "$out/.carplay-rt-carplay-demo"
+        ;;
+    firmware)
+        make "${args[@]}" "-j$jobs" all
+        python3 "$tree/scripts/verify-firmware.py" "$out"
+        printf '%s\n' "$app_inputs" > "$out/.carplay-rt-carplay-demo"
+        printf '%s\n' "$kernel_inputs" > "$out/.carplay-linux"
+        printf '%s\n' "$uboot_inputs" > "$out/.carplay-uboot"
+        ;;
+esac

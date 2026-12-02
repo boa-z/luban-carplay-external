@@ -1,0 +1,49 @@
+#!/bin/sh
+set -eu
+
+target=$1
+rm -f "$target/etc/init.d/S50telnet" "$target/etc/init.d/S98carplay" "$target/etc/init.d/S99burn-in"
+rm -f "$target/usr/bin/rtk_hciattach"
+chmod 0755 "$target/usr/libexec/carplay-ap"
+install -d -m 0700 "$target/var/lib/bluetooth"
+install -d -m 0755 "$target/usr/share/carplay"
+credentials=$target/var/lib/carplay-mfi
+if [ -n "${CARPLAY_PRIVATE_MFI_DIR:-}" ]; then
+    test "${CI:-}" != true
+    test "${CARPLAY_AUTH_PROFILE:-hardware}" = software
+    test -f "$target/../.carplay-private"
+    test ! -L "$credentials"
+elif [ -L "$credentials" ] || { [ -e "$credentials" ] && [ ! -d "$credentials" ]; } ||
+   { [ -d "$credentials" ] && [ -n "$(find "$credentials" -mindepth 1 -print -quit)" ]; }; then
+    echo 'CarPlay: the build tree must not contain provisioned MFi credentials' >&2
+    exit 1
+fi
+case "${CARPLAY_AUTH_PROFILE:-hardware}" in
+    hardware)
+        profile=hardware
+        rm -f "$target/usr/share/carplay/diplay-local.args"
+        ;;
+    software)
+        cache=${BUILD_DIR:?}/rt-carplay-demo-custom/build/CMakeCache.txt
+        grep -qx 'CARPLAY_MFI_HARDWARE:BOOL=OFF' "$cache"
+        grep -qx 'RTCP_MFI_SOFTWARE:BOOL=ON' "$cache"
+        profile=software
+        install -d -m 0700 "$credentials"
+        if [ -n "${CARPLAY_PRIVATE_MFI_DIR:-}" ]; then
+            sh "$(dirname "$0")/private-mfi" "$CARPLAY_PRIVATE_MFI_DIR" "$credentials"
+        fi
+        install -m 0644 "$(dirname "$0")/../board/d211/diplay-local.args" \
+            "$target/usr/share/carplay/diplay-local.args"
+        ;;
+    *) exit 2 ;;
+esac
+printf '%s\n' "$profile" >"$target/usr/share/carplay/auth-profile"
+if grep -qx 'BR2_CARPLAY_RADIO_RTL8733BS=y' "${BR2_CONFIG:?}"; then
+    radio=rtl8733bs
+else
+    radio=aic8800d40
+fi
+printf '%s\n' "$radio" >"$target/usr/share/carplay/radio"
+application=$target/usr/bin/rt-carplay-demo
+"$HOST_DIR/bin/patchelf" --remove-rpath "$application"
+"$HOST_DIR/bin/patchelf" --force-rpath --set-rpath '$ORIGIN/../local/lib' "$application"

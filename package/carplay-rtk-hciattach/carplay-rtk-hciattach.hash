@@ -1,0 +1,3 @@
+sha256  72457a0c8b6e43fd123db6bb0ce69f6c439b1bcbf7cde48bfbad14a8a30d0434  carplay-rtk-hciattach-8209100bdf0ce5428004d0cc9add33ea21445d5f.tar.gz
+sha256  386900bb2164d89ce6669d90ddf08dd895d1ca561db950457ec78c6b49090dac  hciattach.c
+sha256  ca69273e2c83f8d0db1ae6a2facf17c6d8c15877b8a4cd25d77e5b6f0f650920  rtb_fwc.c

@@ -1,0 +1,10 @@
+config BR2_PACKAGE_RT_CARPLAY_DEMO
+	bool "rt-carplay-demo"
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	depends on BR2_USE_MMU
+	select BR2_PACKAGE_ALSA_LIB
+	select BR2_PACKAGE_LIBUSB
+	select BR2_PACKAGE_AIC_MPP
+	depends on BR2_PACKAGE_BLUEZ5_UTILS
+	help
+	  Build the Linux CarPlay receiver and launcher for the AIC display.

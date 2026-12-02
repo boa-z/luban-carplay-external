@@ -1,0 +1,78 @@
+#!/bin/sh
+set -eu
+exec >/dev/console 2>&1
+
+child=
+ap=
+delay=
+pid=/var/run/carplay.pid
+cleanup() {
+    for process in "$child" "$ap" "$delay"; do
+        if [ -n "$process" ]; then
+            kill -TERM "$process" 2>/dev/null || :
+            wait "$process" || :
+        fi
+    done
+    rm -f "$pid"
+}
+trap 'exit 0' TERM INT
+trap cleanup EXIT
+
+export CARPLAY_BOOT_TRACE=/run/carplay-boot
+/usr/libexec/carplay-boot-mark supervisor
+radio=/usr/libexec/carplay-ap
+auth_profile=hardware
+if [ -r /usr/share/carplay/auth-profile ]; then
+    IFS= read -r auth_profile </usr/share/carplay/auth-profile
+fi
+case "$auth_profile" in
+    hardware|software) ;;
+    *) echo 'carplay: invalid firmware authentication profile' >&2; exit 2 ;;
+esac
+if [ ! -r /etc/carplay/arguments ]; then
+    interface=wlan0
+    if [ -r /etc/carplay/ap-interface ]; then
+        IFS= read -r interface </etc/carplay/ap-interface || :
+    fi
+    if [ -n "$interface" ]; then
+        "$radio" run "$interface" &
+        ap=$!
+    fi
+fi
+
+retry=1
+while :; do
+    if [ -r /etc/carplay/arguments ]; then
+        set --
+        while IFS= read -r option; do
+            [ -n "$option" ] && set -- "$@" "$option"
+        done </etc/carplay/arguments
+    else
+        set -- --wired --state-dir /var/lib/carplay --playback plughw:0,0 --capture plughw:0,0
+        [ -z "$ap" ] || set -- "$@" --wireless "$interface"
+        if [ "$auth_profile" = software ]; then
+            while IFS= read -r option; do
+                case "$option" in
+                    ''|\#*) ;;
+                    *) set -- "$@" "$option" ;;
+                esac
+            done </usr/share/carplay/diplay-local.args || exit 1
+        fi
+    fi
+    read -r started unused </proc/uptime
+    /usr/bin/rt-carplay-demo "$@" &
+    child=$!
+    wait "$child" || :
+    child=
+    read -r stopped unused </proc/uptime
+    if [ "$(( ${stopped%.*} - ${started%.*} ))" -ge 30 ]; then
+        retry=1
+    fi
+    sleep "$retry" &
+    delay=$!
+    wait "$delay" || :
+    delay=
+    if [ "$retry" -lt 8 ]; then
+        retry=$((retry * 2))
+    fi
+done

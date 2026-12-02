@@ -2,6 +2,10 @@
 
 ## 支持矩阵
 
+**Android Auto，2026-12-02。** 共享 Linux 应用支持前台选择指定 USB 物理端口的 AOA 模式或本机 TCP 视频模式。独立 Host TLS 对端已覆盖双向认证、服务发现、视频启动、样本交付、ACK 和远端关闭。libusb 测试使用模拟设备，覆盖指定端口、切换时短暂消失、重新枚举、接口占用和超时的部分传输。Android Auto SDK 用 Clang 19 和 External Tree 的 mbedTLS 2.28.10 完成 ASan/UBSan 7/7。原有 CarPlay SDK 回归在隔离网络中通过 76/76。运行 `./build host-test` 与 `./build package-linux` 可分别复测协议和启用 libusb 的打包应用。
+
+Luban-Lite 的独立复核使用历史平台提交 `feb066aed257683fa551dd9c6f7bd8c80ef79f1b`，将 `packages/third-party/rt-androidauto` 检出到 `5ee2f2053af31b8437742942f5f3f380fc0332a7`。先构建 `d21x_demo128-nand-carplay_baremetal_bootloader_defconfig`，再分别用 `scons --apply-def=<名称>` 和 `scons -j10` 构建 `d21x_demo128-nand_rt-thread_rtprojection_defconfig`、`d21x_demo128-nand_rt-thread_rtprojection_wireless_defconfig`。两项均完成实际 ELF 和 IMG。它们使用历史独立应用，当前 Luban-Lite 共享应用的双协议切换仍待集成。手机、板上运行和 Google DHU 留待实测。
+
 | 能力 | Luban-Lite 参考 | Luban Linux 状态 |
 | --- | --- | --- |
 | Receiver、POSIX、身份和配对存储 | RT-Thread 适配、持久化配对 | Linux 实现和交叉编译完成。服务器验证 75 项 Receiver 测试，另测 RTSP、mDNS、身份复用、并发实例拒绝和退出。 |

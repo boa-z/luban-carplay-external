@@ -140,6 +140,8 @@ androidauto = 'BR2_PACKAGE_RT_CARPLAY_DEMO_ANDROIDAUTO=y' in (output / '.config'
 binary = (output / 'target/usr/bin/rt-carplay-demo').read_bytes()
 require((b'androidauto-tcp\x00' in binary) == androidauto,
         'Android Auto TCP entry point differs from product configuration')
+require((b'androidauto-usb\x00' in binary) == androidauto,
+        'Android Auto USB entry point differs from product configuration')
 if androidauto:
     source_pin = (output / 'build/rt-carplay-demo-custom/rt-androidauto/.source-revision').read_text().strip()
     require(re.fullmatch(r'[0-9a-f]{40}', source_pin) and manifest['components'].get('rt-androidauto') == source_pin,

@@ -10,8 +10,8 @@ config BR2_PACKAGE_RT_CARPLAY_DEMO
 	  Build the Linux CarPlay receiver and launcher for the AIC display.
 
 config BR2_PACKAGE_RT_CARPLAY_DEMO_ANDROIDAUTO
-	bool "Android Auto TCP video receiver"
+	bool "Android Auto USB and TCP video receiver"
 	depends on BR2_PACKAGE_RT_CARPLAY_DEMO
 	help
-	  Include the foreground Android Auto developer TCP mode in the shared
+	  Include the foreground Android Auto AOA USB and TCP modes in the shared
 	  receiver. The normal system service starts CarPlay.

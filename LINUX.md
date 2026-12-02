@@ -56,6 +56,8 @@ Connect the evdev touchscreen before starting the display session. After the pho
 
 In both Fullscreen and Fusion, pinch on a map that supports zoom. Lift the first finger and continue dragging with the second, then repeat in reverse order. Hold one finger on the local strip while dragging the other inside the projected map. Unplug during a two-finger gesture and verify that the next session starts with no held pointers.
 
+On a type-B panel, use `evtest /dev/input/eventN` to check `ABS_MT_SLOT` and the number of active tracking IDs. For Android Auto, place up to five fingers inside the projected area, lift a middle contact, then move the others. Record the input trace alongside the phone's response. System gestures and applications may consume different numbers of contacts.
+
 Add `--playback default` to the foreground USB or TCP command to use the board ALSA output. Confirm the intended card in `/proc/asound/cards`. Play music, trigger a navigation prompt, listen for media attenuation during speech, release audio focus, then reconnect. Record the card, phone version, observed interruptions and `cat /proc/asound/card*/pcm*p/sub*/status` while streaming. CI exercises all three output channels using a synthetic peer and an ALSA recording on the packaged RISC-V binary.
 
 For microphone acceptance add `--capture default`, start a voice assistant request, speak a known phrase, dismiss the assistant and repeat while music plays. Check `cat /proc/asound/card*/pcm*c/sub*/status` during and after capture. Record the phone build, ALSA device and whether the phone receives both requests after reconnecting. CI uses a synthetic microphone and delays uplink ACKs during downlink playback.

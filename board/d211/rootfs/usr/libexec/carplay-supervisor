@@ -7,6 +7,9 @@ ap=
 delay=
 launcher=
 launcher_enabled=1
+if [ -e /etc/carplay/no-launcher ]; then
+    launcher_enabled=0
+fi
 pid=/var/run/carplay.pid
 cleanup() {
     for process in "$launcher" "$child" "$ap" "$delay"; do

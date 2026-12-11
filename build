@@ -110,7 +110,7 @@ refresh_package() {
 
 if [[ "$mode" == app || "$mode" == firmware ]]; then
     app_inputs=$({ printf '%s\n' "$CARPLAY_AUTH_PROFILE";
-        sha256sum "$tree"/patches/*/*.patch "$tree"/scripts/prepare-{component,lvgl} \
+        sha256sum "$tree"/scripts/prepare-{component,lvgl} \
             "$tree"/package/rt-carplay-demo/*.mk "$out/.config"; } | sha256sum)
     refresh_package rt-carplay-demo "$app_inputs"
 fi

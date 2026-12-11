@@ -19,14 +19,6 @@ for component in mbedtls rt-carplay rt-carplay-demo rt-androidauto; do
     pin=$(git -C "$tree" rev-parse "$revision:components/$component")
     "$tree/scripts/prepare-component" "$tree" "$component" "$pin" "$source_dir/components/$component"
 done
-install -m 644 "$tree/LINUX.md" "$tree/IPC.md" "$tree/ARCHITECTURE.md" "$source_dir/"
-install -m 644 "$tree/scripts/carplay-client.py" "$source_dir/scripts/"
-install -m 644 "$tree/scripts/test-d213-carplay" "$source_dir/scripts/"
-install -m 755 "$tree/scripts/prepare-component" "$source_dir/scripts/"
-for patch_file in "$tree"/patches/*/*.patch; do
-    install -D -m 644 "$patch_file" "$source_dir/${patch_file#"$tree/"}"
-done
-
 components="$source_dir/components"
 receiver_revision=$(<"$components/rt-carplay/.source-revision")
 cmake -S "$components/rt-carplay-demo" -B "$work/build" \
@@ -39,6 +31,7 @@ DESTDIR="$stage" cmake --install "$work/build"
 install -m 644 "$source_dir/LINUX.md" "$docs/README.md"
 install -m 644 "$source_dir/IPC.md" "$source_dir/ARCHITECTURE.md" "$docs/"
 install -D -m 644 "$source_dir/scripts/carplay-client.py" "$docs/examples/carplay-client.py"
+install -m 644 "$source_dir/examples/carplay-hmi.c" "$docs/examples/carplay-hmi.c"
 install -m 644 "$components/rt-carplay-demo/COPYING" "$docs/copyright"
 install -m 644 "$components/rt-carplay-demo/NOTICE" "$docs/NOTICE.demo"
 install -m 644 "$components/rt-carplay/NOTICE" "$docs/NOTICE.receiver"

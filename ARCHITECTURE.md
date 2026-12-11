@@ -55,4 +55,4 @@ flowchart LR
 | `RTCP_MFI_SOFTWARE` | 移除软件认证后端。D213 硬件认证配置使用 I²C。 |
 | `PROJECTION_ANDROIDAUTO` | 跳过 `rt-androidauto` 和 Android Auto 调试入口。D213 Buildroot 对应 `BR2_PACKAGE_RT_CARPLAY_DEMO_ANDROIDAUTO`。 |
 
-板级固件启用 LVGL、MPP、ALSA、USB 和 BlueZ。Linux 原生包保留 ALSA、USB 和 BlueZ。第三方 HMI 在已有板级系统上可用 `--no-launcher` 停用内置 HMI 并保留 `carplayd` 的音频与传输配置。 [D213 产物与构建](LINUX.md)
+板级固件启用 LVGL、MPP、ALSA、USB 和 BlueZ。Linux 原生包保留 ALSA、USB 和 BlueZ。第三方 HMI 在板端可创建 `/etc/carplay/no-launcher`，重启 `S20carplay` 后由自己的程序接管界面，保留 `carplayd` 的音频与传输配置。 [D213 产物与构建](LINUX.md) · [替换内置 Launcher](IPC.md#在-d213-实机替换内置-launcher)

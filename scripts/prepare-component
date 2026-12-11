@@ -15,10 +15,6 @@ fi
 work=$(mktemp -d "${destination}.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 git -C "$checkout" archive "$revision" | tar -xf - -C "$work"
-shopt -s nullglob
-for change in "$tree/patches/$name/"*.patch; do
-    patch --batch --forward -p1 -d "$work" -i "$change"
-done
 printf '%s\n' "$revision" >"$work/.source-revision"
 mkdir -p "$destination"
 rsync -a --delete --chmod=u=rwX,go=rX "$work/" "$destination/"

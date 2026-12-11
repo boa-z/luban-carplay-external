@@ -62,7 +62,7 @@ Linux 与 RT-Thread 共用 Phone Hub、手机详情和设置的 LVGL 页面布�
 
 - `rt-carplay` 负责 Receiver、AirPlay、iAP2、USBMUX/Lockdown、协议媒体处理和 POSIX 端口。Linux 的监听套接字在绑定端口前限定到会话对应的网口。
 - `rt-carplay-demo` 提供 Linux 服务和 Launcher。`carplayd` 的主线程持有 Receiver、BlueZ 和无线 iAP2。USB 工作线程处理 Lockdown 和 USB iAP2，通过端点代次发布可用的 IPv6 链路。USB 可用时优先使用 USB，旧 Receiver 完整退出后才启动新 Receiver。`carplay-launcher` 持有 evdev、LVGL 和 MPP。服务内的 ALSA 和 Launcher 内的 MPP/VSync 各由独立线程处理，跨进程视频使用有界队列。
-- 本仓库保存固定 gitlink、External Tree、设备树补充、启动服务和打包校验。`prepare-component` 从固定提交导出源码。协议和应用变更在各自仓库的 `main` 提交并推送后，再更新本仓库的 gitlink、构建配方和主机测试版本。RT-Thread 参考采用 `/mnt/data/luban-lite-carplay` 的 `afcbfb6d`。
+- 本仓库保存固定 gitlink、External Tree、设备树补充、启动服务和打包校验。`prepare-component` 从固定提交导出源码。协议和应用变更在各自仓库的 `main` 提交并推送后，再更新本仓库的 gitlink 和构建配方。当前 `patches/` 仅包含 Buildroot 的 BlueZ 和 hostapd 适配。RT-Thread 参考采用 `/mnt/data/luban-lite-carplay` 的 `afcbfb6d`。
 
 Demo 的 `ui/launcher_layout` 为两端构造同一套 Dashboard、Phone Hub 连接、媒体和导航卡片，复用 LVGL 主题、字体和仪表。布局只依赖 LVGL 与共享 UI 代码。Linux 的 `platform/linux/launcher.c` 和 RT-Thread 的 `ui/lvgl_launcher.c` 在各自的 UI 线程把状态更新到这些控件，并处理平台连接入口、触摸与显示切换。Linux 设置页使用相同的选项卡和列表控件，当前提供本地主题切换。`app/fusion_display` 为媒体线程和 UI 提供有同步保护的投屏区域快照。
 

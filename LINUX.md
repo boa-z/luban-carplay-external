@@ -1,25 +1,45 @@
 # 独立 Linux 应用
 
-GitHub Actions 为 Ubuntu 24.04 的 amd64 和 arm64 构建 `rt-carplay-demo`，每种架构的产物包括 `.deb` 和对应的源码归档。应用包含 POSIX Receiver、USB（libusb）、BlueZ 集成、ALSA 以及 Linux I²C/软件认证支持。D213 的 LVGL Launcher、MPP 视频渲染、启动服务和网络初始化由板级固件提供。Linux 包适用于无界面 Receiver、协议集成和 Linux 主机上的开发验证。
+GitHub Actions 为 Ubuntu 24.04 的 amd64 和 arm64 构建 `rt-carplay-demo`，每种架构的产物包括 `.deb` 和对应的源码归档。包内的 `carplayd` 提供 POSIX Receiver、USB（libusb）、BlueZ、ALSA 和 Linux I²C/软件认证。控制、状态和 H.264 通过本地 socket 暴露给其他项目。板级固件还提供独立的 LVGL/MPP `carplay-launcher`、启动服务和网络初始化。 [Linux CarPlay 本地接口](IPC.md)
 
 ArtInChip D213ECV-DEMO-V4-0 使用 Luban V1.3.2 的 RISC-V 64 位工具链和板级运行库。要在空板安装系统，在 **D213 RISC-V firmware** 工作流中选择匹配无线模组和认证配置的 `D213ECV-DEMO-V4-0-riscv64-nand-<模组>-<认证配置>` 镜像。要在同版本板级系统上单独调试应用，可下载同一次构建的 `rt-carplay-demo-linux-riscv64-D213-<模组>-<认证配置>`，解压 Actions 附件后执行：
 
 ```sh
 tar -xzf rt-carplay-demo-d213-riscv64.tar.gz
 jq -er '.application_sha256 + "  usr/bin/rt-carplay-demo"' firmware-manifest.json | sha256sum -c -
+jq -er '.carplay_programs_sha256 | to_entries[] | "\(.value)  usr/bin/\(.key)"' firmware-manifest.json | sha256sum -c -
 ```
 
-归档保留程序的可执行权限。板端调试时使用固件中的 `/usr/local/lib`（MPP）、显示、音频驱动及启动配置。CI 使用匹配的 rootfs 在 QEMU C906 下运行解包后的程序。
+归档保留程序的可执行权限。它依赖同一次构建的 D213 rootfs，包括 RISC-V LP64D 动态加载器、服务端的 USB/BlueZ/ALSA 运行库，以及 Launcher 的 `/usr/local/lib` 中的 MPP 运行库。同步应用前通过 `/etc/init.d/S20carplay stop` 停止固件服务，再将已校验的 `usr/bin/carplayd` 和 `usr/bin/carplay-launcher` 安装到板端 `/usr/bin`。恢复原配置时用 `/etc/init.d/S20carplay start` 启动。
+
+四个无线模组与认证配置组合都在 CI 校验三个应用的 ELF、加载器、依赖和 SHA-256。CI 对解包后的 `carplayd` 执行 IPC 会话测试，并验证 `carplay-launcher` 的命令行和缺少 framebuffer 时的退出行为。可用带 `thead-c906` 的 `qemu-riscv64` 复现该步骤，第二个参数是解包目录。
+
+```sh
+sh scripts/test-d213-carplay /path/to/sdk/output/d211-carplay /path/to/extracted-archive
+```
 
 ## 安装与运行
 
 ```sh
 sudo apt install ./rt-carplay-demo_*_$(dpkg --print-architecture).deb
-rt-carplay-demo --version
-rt-carplay-demo --headless --lan lo --state-dir "$HOME/.local-carplay"
+carplayd --version
+carplayd --headless --lan lo --state-dir "$HOME/.local-carplay"
 ```
 
-状态目录使用绝对路径，由当前账号拥有，权限为 `0700`。回环模式可验证 RTSP/mDNS 监听。接入物理设备时需要可用的 USB 配置或由系统管理的 AP、BlueZ 和网络接口，以及设备获授权的 MFi 认证身份。Linux 有线兼容性取决于内核能否提供手机需要的 Apple USB 配置和网络接口。`--headless` 关闭本地媒体输入输出。使用 `rt-carplay-demo --help` 查看接口、认证和媒体参数。
+状态目录使用绝对路径，由当前账号拥有，权限为 `0700`。回环模式可验证 RTSP/mDNS 监听和控制 socket。接入物理设备时需要可用的 USB 配置或由系统管理的 AP、BlueZ 和网络接口，以及设备获授权的 MFi 认证身份。Linux 有线兼容性取决于内核能否提供手机需要的 Apple USB 配置和网络接口。`--headless` 关闭本地 ALSA，外部仍可接收 H.264。使用 `carplayd --help` 查看启动参数。Android Auto 调试子命令仍由 `rt-carplay-demo` 提供。
+
+在自己的程序中，先用 `python3 scripts/carplay-client.py --state-dir <状态目录> status` 确认服务可达，再实现持久控制连接和 H.264 消费端。D213 上仅使用有线 CarPlay、保留本地音频并交给外部 HMI 时，可把下面的参数写入 `/etc/carplay/arguments`，然后运行 `/etc/init.d/S20carplay restart`。使用软件认证的固件时，还需添加该构建随附的 `/usr/share/carplay/diplay-local.args` 中的有效认证参数。 [IPC v1 集成指南](IPC.md) · [启动顺序与可选依赖](ARCHITECTURE.md)
+
+```text
+--no-launcher
+--wired
+--state-dir
+/var/lib/carplay
+--playback
+plughw:0,0
+--capture
+plughw:0,0
+```
 
 ## 本地构建
 

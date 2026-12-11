@@ -17,7 +17,14 @@ mkdir -p "$source_dir/components" "$docs"
 git -C "$tree" archive "$revision" | tar -xf - -C "$source_dir"
 for component in mbedtls rt-carplay rt-carplay-demo rt-androidauto; do
     pin=$(git -C "$tree" rev-parse "$revision:components/$component")
-    "$source_dir/scripts/prepare-component" "$tree" "$component" "$pin" "$source_dir/components/$component"
+    "$tree/scripts/prepare-component" "$tree" "$component" "$pin" "$source_dir/components/$component"
+done
+install -m 644 "$tree/LINUX.md" "$tree/IPC.md" "$tree/ARCHITECTURE.md" "$source_dir/"
+install -m 644 "$tree/scripts/carplay-client.py" "$source_dir/scripts/"
+install -m 644 "$tree/scripts/test-d213-carplay" "$source_dir/scripts/"
+install -m 755 "$tree/scripts/prepare-component" "$source_dir/scripts/"
+for patch_file in "$tree"/patches/*/*.patch; do
+    install -D -m 644 "$patch_file" "$source_dir/${patch_file#"$tree/"}"
 done
 
 components="$source_dir/components"
@@ -30,6 +37,8 @@ cmake --build "$work/build" --parallel "$jobs"
 ctest --test-dir "$work/build" --parallel "$jobs" --output-on-failure
 DESTDIR="$stage" cmake --install "$work/build"
 install -m 644 "$source_dir/LINUX.md" "$docs/README.md"
+install -m 644 "$source_dir/IPC.md" "$source_dir/ARCHITECTURE.md" "$docs/"
+install -D -m 644 "$source_dir/scripts/carplay-client.py" "$docs/examples/carplay-client.py"
 install -m 644 "$components/rt-carplay-demo/COPYING" "$docs/copyright"
 install -m 644 "$components/rt-carplay-demo/NOTICE" "$docs/NOTICE.demo"
 install -m 644 "$components/rt-carplay/NOTICE" "$docs/NOTICE.receiver"
@@ -43,5 +52,6 @@ cpack --config "$source_dir/packaging/CPackConfig.cmake" -B "$work/packages" \
 package="$work/packages/rt-carplay-demo_${version}_$(dpkg --print-architecture).deb"
 dpkg-deb --extract "$package" "$work/installed"
 python3 "$source_dir/scripts/host-smoke.py" "$work/installed/usr/bin/rt-carplay-demo"
+python3 "$components/rt-carplay-demo/tests/test_carplay_service.py" "$work/installed/usr/bin/carplayd"
 tar -czf "$work/$source_name.tar.gz" -C "$work" "$source_name"
 install -m 644 "$package" "$work/$source_name.tar.gz" "$out"

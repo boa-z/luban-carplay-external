@@ -1,0 +1,38 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -ne 2 ]; then
+    echo "Usage: $0 FIRMWARE_OUTPUT EXTRACTED_APPLICATION_ARCHIVE" >&2
+    exit 2
+fi
+
+output=$(cd "$1" && pwd)
+CARPLAY_QEMU_SYSROOT="$output/target"
+CARPLAY_QEMU_BIN_DIR="$(cd "$2" && pwd)/usr/bin"
+export CARPLAY_QEMU_SYSROOT CARPLAY_QEMU_BIN_DIR
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+cat > "$work/carplayd" <<'EOF'
+#!/bin/sh
+exec qemu-riscv64 -cpu thead-c906 -L "$CARPLAY_QEMU_SYSROOT" \
+    "$CARPLAY_QEMU_BIN_DIR/carplayd" "$@"
+EOF
+chmod +x "$work/carplayd"
+
+echo 'Testing carplayd IPC, display negotiation, reconnect and shutdown'
+python3 "$output/build/rt-carplay-demo-custom/source/tests/test_carplay_service.py" "$work/carplayd"
+
+run_launcher() {
+    timeout 15s qemu-riscv64 -cpu thead-c906 -L "$CARPLAY_QEMU_SYSROOT" -E LD_LIBRARY_PATH=/usr/local/lib \
+        "$CARPLAY_QEMU_BIN_DIR/carplay-launcher" "$@"
+}
+
+echo 'Testing carplay-launcher startup and framebuffer error handling'
+run_launcher --help > "$work/help"
+grep -F 'carplay-launcher [--state-dir' "$work/help"
+status=0
+run_launcher --framebuffer "$work/missing-fb" > "$work/launcher.log" 2>&1 || status=$?
+cat "$work/launcher.log"
+test "$status" -eq 1
+grep -qxF 'carplay-launcher: local framebuffer unavailable' "$work/launcher.log"

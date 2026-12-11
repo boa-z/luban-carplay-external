@@ -7,7 +7,7 @@ revision=$3
 destination=$4
 checkout="$tree/components/$name"
 
-if [[ ! -e "$checkout/.git" ]] || [[ $(git -C "$checkout" rev-parse HEAD) != "$revision" ]]; then
+if [[ ! -e "$checkout/.git" ]] || ! git -C "$checkout" cat-file -e "$revision^{commit}"; then
     echo "Missing $name at $revision. Run git submodule update --init." >&2
     exit 1
 fi

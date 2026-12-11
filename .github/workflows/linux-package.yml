@@ -28,8 +28,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake dpkg-dev libasound2-dev libglib2.0-dev libusb-1.0-0-dev openssl pkg-config python3 rsync
-      - run: ./build host-test
-      - run: ./build package-linux
+      - name: Run native Receiver and carplayd IPC tests
+        run: ./build host-test
+      - name: Build and test the Linux package containing carplayd
+        run: ./build package-linux
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: rt-carplay-demo-linux-${{ matrix.arch }}

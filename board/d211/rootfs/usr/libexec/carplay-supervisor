@@ -5,9 +5,11 @@ exec >/dev/console 2>&1
 child=
 ap=
 delay=
+launcher=
+launcher_enabled=1
 pid=/var/run/carplay.pid
 cleanup() {
-    for process in "$child" "$ap" "$delay"; do
+    for process in "$launcher" "$child" "$ap" "$delay"; do
         if [ -n "$process" ]; then
             kill -TERM "$process" 2>/dev/null || :
             wait "$process" || :
@@ -40,28 +42,76 @@ if [ ! -r /etc/carplay/arguments ]; then
     fi
 fi
 
+run_launcher() {
+    trap - EXIT
+    remaining=$#
+    while [ "$remaining" -gt 0 ]; do
+        option=$1
+        shift
+        remaining=$((remaining - 1))
+        case "$option" in
+            --headless) return 0 ;;
+            --state-dir|--framebuffer|--touch|--wireless|--lan|--fps)
+                [ "$remaining" -gt 0 ] || return 2
+                value=$1
+                shift
+                remaining=$((remaining - 1))
+                set -- "$@" "$option" "$value"
+                ;;
+            --state-dir=*|--framebuffer=*|--touch=*|--wireless=*|--lan=*|--fps=*)
+                set -- "$@" "$option"
+                ;;
+            --ap-config|--bluetooth-adapter|--i2c|--mfi-mode|--mfi-cert|--mfi-key|--mfi-protocol|--playback|--capture|--port|--width|--height|--gnss)
+                [ "$remaining" -gt 0 ] || return 2
+                shift
+                remaining=$((remaining - 1))
+                ;;
+        esac
+    done
+    ui=
+    trap '[ -z "$ui" ] || { kill -TERM "$ui" 2>/dev/null || :; wait "$ui" || :; }; exit 0' TERM INT
+    while :; do
+        /usr/bin/carplay-launcher "$@" &
+        ui=$!
+        wait "$ui" || :
+        sleep 2 &
+        ui=$!
+        wait "$ui" || :
+        ui=
+    done
+}
+
+if [ -r /etc/carplay/arguments ]; then
+    set --
+    while IFS= read -r option || [ -n "$option" ]; do
+        case "$option" in
+            '') ;;
+            --no-launcher) launcher_enabled=0 ;;
+            *) set -- "$@" "$option" ;;
+        esac
+    done </etc/carplay/arguments
+else
+    set -- --wired --state-dir /var/lib/carplay --playback plughw:0,0 --capture plughw:0,0
+    [ -z "$ap" ] || set -- "$@" --wireless "$interface"
+    if [ "$auth_profile" = software ]; then
+        while IFS= read -r option; do
+            case "$option" in
+                ''|\#*) ;;
+                *) set -- "$@" "$option" ;;
+            esac
+        done </usr/share/carplay/diplay-local.args || exit 1
+    fi
+fi
+
 retry=1
 while :; do
-    if [ -r /etc/carplay/arguments ]; then
-        set --
-        while IFS= read -r option; do
-            [ -n "$option" ] && set -- "$@" "$option"
-        done </etc/carplay/arguments
-    else
-        set -- --wired --state-dir /var/lib/carplay --playback plughw:0,0 --capture plughw:0,0
-        [ -z "$ap" ] || set -- "$@" --wireless "$interface"
-        if [ "$auth_profile" = software ]; then
-            while IFS= read -r option; do
-                case "$option" in
-                    ''|\#*) ;;
-                    *) set -- "$@" "$option" ;;
-                esac
-            done </usr/share/carplay/diplay-local.args || exit 1
-        fi
-    fi
     read -r started unused </proc/uptime
-    /usr/bin/rt-carplay-demo "$@" &
+    /usr/bin/carplayd "$@" &
     child=$!
+    if [ "$launcher_enabled" -eq 1 ] && [ -z "$launcher" ]; then
+        run_launcher "$@" &
+        launcher=$!
+    fi
     wait "$child" || :
     child=
     read -r stopped unused </proc/uptime

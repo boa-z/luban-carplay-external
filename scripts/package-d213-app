@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# -ne 2 ]]; then
+    echo "Usage: $0 FIRMWARE_OUTPUT PACKAGE_DIRECTORY" >&2
+    exit 2
+fi
+
+output=$(cd "$1" && pwd)
+package=$2
+archive=$package/rt-carplay-demo-d213-riscv64.tar.gz
+extracted=$package/receiver-package
+mkdir -p "$extracted"
+tar -czf "$archive" -C "$output/target" usr/bin/rt-carplay-demo usr/bin/carplayd usr/bin/carplay-launcher \
+    -C "$output/images" firmware-manifest.json
+tar -xzf "$archive" -C "$extracted"
+cd "$extracted"
+jq -er '.application_sha256 + "  usr/bin/rt-carplay-demo"' firmware-manifest.json | sha256sum -c -
+jq -er '.carplay_programs_sha256 | to_entries[] | "\(.value)  usr/bin/\(.key)"' firmware-manifest.json | sha256sum -c -

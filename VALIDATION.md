@@ -113,3 +113,11 @@ RTL8733BS 首次上板时，确认模组的 SDIO ID 为 `024c:b733` 或 `024c:b7
 AIC8800D40 基线已在冷启动后成功进入无线 Fusion，iPhone 视频源和显示区域均为 768×600，监听配置为 60 FPS。同次连接的首次 Pair-Setup 期间出现重复邀请，随后 TCP 断开，第二条 TCP 连接完成认证。候选固件在 RTSP TCP 已接入时暂停邀请，连接断开后恢复到期的重试。RTC 无关的 `RFCOMM to event` 日志按单调时钟记录传输交接耗时。分别做 5 次已配对冷启动和 5 次首次配对，记录成功次数、RFCOMM 到事件通道耗时、是否出现重复握手，以及 Fusion 首帧。首次配对应另记用户确认耗时。
 
 以太网候选固件将 PE6 从 GMAC 复用中移出，由 Linux MDIO 在识别 PHY 前执行低电平复位。保留 PE10 的 25 MHz 参考输出和 PE3 的 RMII 外部参考输入。冷启动后执行 `cat /sys/class/net/eth0/phydev/phy_id`、`cat /sys/class/net/eth0/carrier` 和 `ip -4 addr show dev eth0`。插线时预期依次看到 RTL8201F `0x001cc816`、carrier `1` 和 DHCP 地址。若任一步失败，保存 `carplay-ethernet` 串口日志及 `dmesg | grep -Ei 'aicgmac|mdio|phy|eth0'`。PHY 识别和链路恢复以真机结果为准。
+
+## CarPlay 服务与 Launcher 进程验收
+
+在板端分别建立有线和无线投屏。记录 `pidof carplayd` 与 `pidof carplay-launcher` 的输出，再对 Launcher 发送 `SIGTERM`。确认 supervisor 拉起新的 Launcher，`carplayd` 的 PID 保持不变，手机无需重新配对即可恢复投屏。恢复后测试触摸、返回车机界面、重新进入投屏、麦克风与音量。再验证拔插 USB 时有线优先和无线回退。冷启动采样使用 `carplay-boot-report`，分别记录服务监听、投屏帧和首次显示。 [本地接口](IPC.md)
+
+本地使用项目的 `artinchip-d21x-d213ecv-demo` 整机 QEMU，从本次 AIC8800D40／硬件认证固件生成 NAND 后端并冷启动至 `riscv64` Linux 串口。默认配置启动时报告 MFi 硬件不可用。将快照中的 `/etc/carplay/arguments` 设为逐行 `--lan` 与 `lo` 后，验证了 `S20carplay` 启停、两个 IPC socket 建立、Launcher 把显示规格从 1024×600 协商为 768×600、Launcher 终止后 PID 更新而 `carplayd` PID 保持，以及停止后两个 socket 清理。实机手机配对、USB/无线切换、MPP 显示及音频仍按上述板端用例验收。
+
+CI 使用 `qemu-riscv64 -cpu thead-c906` 和配套 rootfs，执行解包后的 `carplayd` IPC 测试及 `carplay-launcher` 缺少 framebuffer 的启动测试。 [复现命令](LINUX.md)

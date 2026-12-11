@@ -19,15 +19,20 @@ def readelf(path, *options):
     return subprocess.check_output(['readelf', *options, path], text=True)
 
 
-def verify_app(target, radio):
+def verify_app(target, radio, androidauto):
     application = target / 'usr/bin/rt-carplay-demo'
-    header = readelf(application, '-h')
-    require('ELF64' in header and 'RISC-V' in header and 'double-float ABI' in header,
-            'application must use the RISC-V 64-bit double-float ABI')
-    interpreter = re.search(r'Requesting program interpreter: /([^\]]+)', readelf(application, '-l'))
-    require(interpreter and (target / interpreter.group(1)).is_file(), 'target ELF interpreter missing')
-    require(re.search(r'\(RPATH\).*?\[\$ORIGIN/\.\./local/lib\]', readelf(application, '-d')),
-            'AIC MPP dependencies require an inherited runtime search path')
+    launcher = target / 'usr/bin/carplay-launcher'
+    service = target / 'usr/bin/carplayd'
+    for binary in (application, launcher, service):
+        require(os.access(binary, os.X_OK), f'{binary.name} missing or nonexecutable')
+        header = readelf(binary, '-h')
+        require('ELF64' in header and 'RISC-V' in header and 'double-float ABI' in header,
+                f'{binary.name} must use the RISC-V 64-bit double-float ABI')
+        interpreter = re.search(r'Requesting program interpreter: /([^\]]+)', readelf(binary, '-l'))
+        require(interpreter and (target / interpreter.group(1)).is_file(), f'{binary.name} target ELF interpreter missing')
+    if androidauto:
+        require(re.search(r'\(RPATH\).*?\[\$ORIGIN/\.\./local/lib\]', readelf(application, '-d')),
+                'Android Auto display requires the inherited MPP runtime search path')
     directories = [target / name for name in ('lib', 'usr/lib', 'usr/local/lib')]
     runtime = (
         'usr/sbin/ip', 'usr/sbin/iw', 'usr/sbin/hostapd', 'usr/bin/hostapd_cli',
@@ -41,7 +46,13 @@ def verify_app(target, radio):
     else:
         require(not (target / 'usr/bin/carplay-rtk-hciattach').exists(), 'unexpected Realtek attach utility in AIC build')
     require(not (target / 'usr/bin/rtk_hciattach').exists(), 'vendor overlay contains a prebuilt Realtek attach utility')
-    pending = [application]
+    launcher_dynamic = readelf(launcher, '-d')
+    require(re.search(r'\(RPATH\).*?\[\$ORIGIN/\.\./local/lib\]', launcher_dynamic),
+            'the launcher requires the inherited MPP runtime search path')
+    require(all(library not in launcher_dynamic for library in ('libusb', 'libgio', 'libasound')),
+            'the launcher must run without USB, BlueZ and ALSA libraries')
+    require('libmpp' not in readelf(service, '-d'), 'the CarPlay service must run without MPP')
+    pending = [application, launcher, service]
     for name in runtime:
         binary = target / name
         require(os.access(binary, os.X_OK), f'{name} missing or nonexecutable')
@@ -154,7 +165,13 @@ require(radio in ('aic8800d40', 'rtl8733bs') and radio == manifest.get('wireless
         'wireless module differs from the firmware manifest')
 require(f'BR2_CARPLAY_RADIO_{radio.upper()}=y' in (output / '.config').read_text().splitlines(),
         'packaged wireless module differs from the Buildroot configuration')
-require(verify_app(output / 'target', radio) == manifest['application_sha256'], 'application hash mismatch')
+require(verify_app(output / 'target', radio, androidauto) == manifest['application_sha256'], 'application hash mismatch')
+require(set(manifest.get('carplay_programs_sha256', {})) == {'carplayd', 'carplay-launcher'},
+        'CarPlay service and launcher checksums missing or unexpected')
+for name in ('carplayd', 'carplay-launcher'):
+    program = output / 'target/usr/bin' / name
+    require(hashlib.sha256(program.read_bytes()).hexdigest() == manifest['carplay_programs_sha256'][name],
+            f'{name} checksum mismatch')
 profile = (output / 'target/usr/share/carplay/auth-profile').read_text().strip()
 require(profile in ('hardware', 'software') and manifest.get('authentication_profile') == profile,
         'authentication profile differs from the firmware manifest')

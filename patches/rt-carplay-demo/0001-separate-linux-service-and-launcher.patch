@@ -1,0 +1,2454 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 03bdb46..7319942 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -21,17 +21,29 @@ if(CARPLAY_BLUEZ)
+     set(RTCP_LOG_PAIRING ON CACHE BOOL "Log AirPlay pairing and MFiSAP outcomes")
+ endif()
+ add_subdirectory("${RTCP_ROOT}" rt-carplay)
+-add_executable(rt-carplay-demo platform/linux/main.c platform/linux/persistence.c
+-    platform/linux/mfi.c platform/linux/gnss.c platform/linux/boot_trace.c app/receiver_session.c app/connection_retry.c
+-    app/phone_track.c app/projection_track.c)
+-target_include_directories(rt-carplay-demo PRIVATE app platform/linux)
+-target_compile_options(rt-carplay-demo PRIVATE -Wall -Wextra -Werror)
+-target_link_libraries(rt-carplay-demo PRIVATE rtcp_core rtcp_port_linux Threads::Threads)
++add_library(carplay-linux-common STATIC platform/linux/persistence.c
++    platform/linux/boot_trace.c platform/linux/service_wire.c)
++target_include_directories(carplay-linux-common PUBLIC app platform/linux)
++target_compile_options(carplay-linux-common PRIVATE -Wall -Wextra -Werror)
++target_link_libraries(carplay-linux-common PUBLIC rtcp_core rtcp_port_linux Threads::Threads)
++add_library(carplay-platform STATIC platform/linux/mfi.c platform/linux/gnss.c
++    app/receiver_session.c app/connection_retry.c app/phone_track.c app/projection_track.c
++    platform/linux/session_metadata.c platform/linux/service_ipc.c)
++target_compile_options(carplay-platform PRIVATE -Wall -Wextra -Werror)
++target_link_libraries(carplay-platform PUBLIC carplay-linux-common)
++add_executable(carplayd platform/linux/main.c)
++add_executable(rt-carplay-demo platform/linux/main.c)
++foreach(application IN ITEMS carplayd rt-carplay-demo)
++    target_compile_options(${application} PRIVATE -Wall -Wextra -Werror)
++    target_link_libraries(${application} PRIVATE carplay-platform)
++endforeach()
+ if(PROJECTION_ANDROIDAUTO)
+     set(RTAA_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../rt-androidauto" CACHE PATH "Android Auto SDK source")
+     set(RTAA_TESTS OFF CACHE BOOL "Build Android Auto SDK tests")
+     set(RTAA_MBEDTLS_TARGET rtcp_mbedcrypto CACHE STRING "Shared product TLS library")
+     add_subdirectory("${RTAA_ROOT}" rt-androidauto)
++    target_compile_definitions(carplay-platform PRIVATE PROJECTION_ANDROIDAUTO)
++    target_link_libraries(carplay-platform PRIVATE rtaa)
+     target_sources(rt-carplay-demo PRIVATE platform/linux/androidauto.c app/androidauto_track.c app/androidauto_phone.c)
+     if(CARPLAY_AIC_MPP AND CARPLAY_LVGL)
+         target_sources(rt-carplay-demo PRIVATE app/androidauto_h264.c)
+@@ -44,7 +56,7 @@ if(PROJECTION_ANDROIDAUTO)
+     target_link_libraries(rt-carplay-demo PRIVATE rtaa)
+ endif()
+ if(CARPLAY_MFI_HARDWARE)
+-    target_compile_definitions(rt-carplay-demo PRIVATE CARPLAY_MFI_HARDWARE)
++    target_compile_definitions(carplay-platform PRIVATE CARPLAY_MFI_HARDWARE)
+ endif()
+ 
+ if(CARPLAY_ALSA OR CARPLAY_USB OR CARPLAY_BLUEZ)
+@@ -52,31 +64,21 @@ if(CARPLAY_ALSA OR CARPLAY_USB OR CARPLAY_BLUEZ)
+ endif()
+ if(CARPLAY_BLUEZ)
+     pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-unix-2.0)
+-    target_sources(rt-carplay-demo PRIVATE platform/linux/wireless.c)
+-    target_compile_definitions(rt-carplay-demo PRIVATE CARPLAY_BLUEZ)
+-    target_link_libraries(rt-carplay-demo PRIVATE PkgConfig::GIO)
++    target_sources(carplay-platform PRIVATE platform/linux/wireless.c)
++    target_compile_definitions(carplay-platform PUBLIC CARPLAY_BLUEZ)
++    target_link_libraries(carplay-platform PUBLIC PkgConfig::GIO)
+ endif()
+ if(CARPLAY_ALSA)
+     pkg_check_modules(ALSA REQUIRED IMPORTED_TARGET alsa)
+-    target_sources(rt-carplay-demo PRIVATE platform/linux/audio.c)
+-    target_compile_definitions(rt-carplay-demo PRIVATE CARPLAY_ALSA)
+-    target_link_libraries(rt-carplay-demo PRIVATE PkgConfig::ALSA)
++    target_sources(carplay-platform PRIVATE platform/linux/audio.c)
++    target_compile_definitions(carplay-platform PUBLIC CARPLAY_ALSA)
++    target_link_libraries(carplay-platform PUBLIC PkgConfig::ALSA)
+ endif()
+ if(CARPLAY_USB)
+     pkg_check_modules(LIBUSB REQUIRED IMPORTED_TARGET libusb-1.0)
+-    target_sources(rt-carplay-demo PRIVATE platform/linux/wired.c app/usb_pair_cache.c)
+-    target_compile_definitions(rt-carplay-demo PRIVATE CARPLAY_USB)
+-    target_link_libraries(rt-carplay-demo PRIVATE PkgConfig::LIBUSB)
+-endif()
+-if(CARPLAY_AIC_MPP)
+-    find_path(AIC_MPP_INCLUDE_DIR mpp_decoder.h PATH_SUFFIXES local/include REQUIRED)
+-    find_library(AIC_MPP_LIBRARY NAMES mpp_decoder PATH_SUFFIXES local/lib REQUIRED)
+-    target_sources(rt-carplay-demo PRIVATE platform/linux/video.c app/fusion_display.c)
+-    target_include_directories(rt-carplay-demo PRIVATE "${AIC_MPP_INCLUDE_DIR}")
+-    target_compile_definitions(rt-carplay-demo PRIVATE CARPLAY_AIC_MPP RTCARPLAY_FUSION_POSIX)
+-    target_link_libraries(rt-carplay-demo PRIVATE "${AIC_MPP_LIBRARY}")
+-    set_target_properties(rt-carplay-demo PROPERTIES INSTALL_RPATH "\$ORIGIN/../local/lib")
+-    target_link_options(rt-carplay-demo PRIVATE LINKER:--disable-new-dtags)
++    target_sources(carplay-platform PRIVATE platform/linux/wired.c app/usb_pair_cache.c)
++    target_compile_definitions(carplay-platform PUBLIC CARPLAY_USB)
++    target_link_libraries(carplay-platform PUBLIC PkgConfig::LIBUSB)
+ endif()
+ if(CARPLAY_LVGL)
+     set(LV_CONF_PATH "")
+@@ -87,7 +89,7 @@ if(CARPLAY_LVGL)
+     set(LV_CONF_BUILD_DISABLE_THORVG_INTERNAL ON CACHE BOOL "Skip internal ThorVG")
+     add_subdirectory("${LVGL_ROOT}" lvgl EXCLUDE_FROM_ALL)
+     target_include_directories(lvgl PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/platform/linux")
+-    target_sources(rt-carplay-demo PRIVATE platform/linux/launcher.c
++    add_library(carplay-display STATIC platform/linux/launcher.c
+         ui/carplay_ui_theme.c ui/launcher_layout.c ui/settings_navigation.c ui/connectivity_page.c
+         ui/system_shell.c ui/ui_language.c ui/icons/carplay_icons.c ui/fonts/carplay_ui_17.c
+         ui/vehicle_instruments.c ui/fonts/carplay_ui_21.c
+@@ -95,15 +97,53 @@ if(CARPLAY_LVGL)
+         ui/fonts/carplay_ui_14.c ui/fonts/carplay_ui_15.c ui/fonts/carplay_ui_18.c ui/fonts/carplay_ui_34.c
+         ui/fonts/carplay_cjk_16.c ui/fonts/carplay_cjk_18.c
+         ui/fonts/carplay_cjk_24.c ui/fonts/carplay_cjk_30.c ui/fonts/carplay_cjk_full_18.c)
+-    target_compile_definitions(rt-carplay-demo PRIVATE CARPLAY_LVGL)
+-    target_include_directories(rt-carplay-demo PRIVATE ui)
+-    target_link_libraries(rt-carplay-demo PRIVATE lvgl m)
++    target_compile_definitions(carplay-display PUBLIC CARPLAY_LVGL)
++    if(CARPLAY_ALSA)
++        target_compile_definitions(carplay-display PRIVATE CARPLAY_ALSA)
++    endif()
++    if(CARPLAY_BLUEZ)
++        target_compile_definitions(carplay-display PRIVATE CARPLAY_BLUEZ)
++    endif()
++    target_include_directories(carplay-display PUBLIC ui)
++    target_compile_options(carplay-display PRIVATE -Wall -Wextra -Werror)
++    target_link_libraries(carplay-display PUBLIC carplay-linux-common lvgl m)
++    add_executable(carplay-launcher platform/linux/launcher_main.c)
++    target_compile_options(carplay-launcher PRIVATE -Wall -Wextra -Werror)
++    target_link_libraries(carplay-launcher PRIVATE carplay-display)
++    install(TARGETS carplay-launcher RUNTIME DESTINATION bin)
++    if(PROJECTION_ANDROIDAUTO)
++        target_link_libraries(rt-carplay-demo PRIVATE carplay-display)
++    endif()
+     if(CARPLAY_AIC_MPP)
+-        target_sources(rt-carplay-demo PRIVATE ui/fusion_dashboard.c ui/fonts/carplay_display_115.c)
++        find_path(AIC_MPP_INCLUDE_DIR mpp_decoder.h PATH_SUFFIXES local/include REQUIRED)
++        find_library(AIC_MPP_LIBRARY NAMES mpp_decoder PATH_SUFFIXES local/lib REQUIRED)
++        target_sources(carplay-display PRIVATE platform/linux/video.c app/fusion_display.c
++            ui/fusion_dashboard.c ui/fonts/carplay_display_115.c)
++        target_include_directories(carplay-display PRIVATE "${AIC_MPP_INCLUDE_DIR}")
++        target_compile_definitions(carplay-display PUBLIC CARPLAY_AIC_MPP RTCARPLAY_FUSION_POSIX)
++        target_link_libraries(carplay-display PUBLIC "${AIC_MPP_LIBRARY}")
++        set_target_properties(carplay-launcher PROPERTIES INSTALL_RPATH "\$ORIGIN/../local/lib")
++        target_link_options(carplay-launcher PRIVATE LINKER:--disable-new-dtags)
++        if(PROJECTION_ANDROIDAUTO)
++            set_target_properties(rt-carplay-demo PROPERTIES INSTALL_RPATH "\$ORIGIN/../local/lib")
++            target_link_options(rt-carplay-demo PRIVATE LINKER:--disable-new-dtags)
++        endif()
+     endif()
+ endif()
+ 
+-install(TARGETS rt-carplay-demo RUNTIME DESTINATION bin)
++install(TARGETS rt-carplay-demo carplayd RUNTIME DESTINATION bin)
++
++if(CARPLAY_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
++    enable_testing()
++    find_package(Python3 REQUIRED COMPONENTS Interpreter)
++    add_test(NAME carplay_service COMMAND "${Python3_EXECUTABLE}"
++        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_carplay_service.py" $<TARGET_FILE:carplayd>)
++    add_executable(test_carplay_video_ipc tests/test_carplay_video_ipc.c)
++    target_compile_options(test_carplay_video_ipc PRIVATE -Wall -Wextra -Werror -UNDEBUG)
++    target_link_libraries(test_carplay_video_ipc PRIVATE carplay-platform)
++    add_test(NAME carplay_video_ipc COMMAND test_carplay_video_ipc)
++    set_tests_properties(carplay_service carplay_video_ipc PROPERTIES TIMEOUT 15)
++endif()
+ 
+ if(CARPLAY_BUILD_TESTS AND PROJECTION_ANDROIDAUTO AND NOT CMAKE_CROSSCOMPILING)
+     enable_testing()
+diff --git a/platform/linux/androidauto.c b/platform/linux/androidauto.c
+index dac8c8c..d443267 100644
+--- a/platform/linux/androidauto.c
++++ b/platform/linux/androidauto.c
+@@ -47,6 +47,20 @@ typedef struct
+ } aa_session;
+ 
+ #ifdef CARPLAY_LVGL
++#ifdef CARPLAY_ALSA
++static void set_local_volume(unsigned percent, void *context)
++{
++    (void)context;
++    demo_audio_set_local_volume(percent);
++}
++
++static void set_mic_muted(bool muted, void *context)
++{
++    (void)context;
++    demo_audio_set_mic_muted(muted);
++}
++#endif
++
+ static int phone_status(void *context, const rtaa_phone_status *value)
+ {
+     androidauto_phone_update(&((aa_session *)context)->phone, value);
+@@ -195,7 +209,7 @@ static int write_media(void *context, rtaa_role role, const uint8_t *bytes, size
+ {
+ #ifdef CARPLAY_ALSA
+     if (role >= RTAA_MEDIA && role <= RTAA_SPEECH)
+-        return demo_audio_queue_pcm(&((aa_session *)context)->formats[role], bytes, size) ? RTAA_OK : RTAA_EIO;
++        return demo_audio_queue_pcm(&((aa_session *)context)->formats[role], bytes, size, &demo_stop) ? RTAA_OK : RTAA_EIO;
+ #endif
+ #ifdef PROJECTION_AIC_DISPLAY
+     aa_session *session = context;
+@@ -370,11 +384,18 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
+     if (dashboard)
+     {
+         launcher_started = true;
+-        if (demo_launcher_open(options) != RTCP_OK)
++        const demo_launcher_controls_t controls = {
++#ifdef CARPLAY_ALSA
++            .volume = set_local_volume, .mute = set_mic_muted,
++#endif
++            .context = NULL,
++        };
++        if (demo_launcher_open(options, &controls) != RTCP_OK)
+         {
+             fprintf(stderr, "Android Auto could not open the framebuffer launcher\n");
+             goto done;
+         }
++        demo_launcher_sync_audio();
+ #ifdef PROJECTION_AIC_DISPLAY
+         if (display)
+         {
+@@ -455,6 +476,7 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
+         {
+             rtaa_state state = rtaa_receiver_state(receiver);
+             const demo_launcher_snapshot_t snapshot = {
++                .passkey = -1,
+                 .androidauto = true,
+                 .wired = route != NULL,
+                 .track = &session.track,
+diff --git a/platform/linux/audio.c b/platform/linux/audio.c
+index 836aa8c..cbac997 100644
+--- a/platform/linux/audio.c
++++ b/platform/linux/audio.c
+@@ -113,7 +113,8 @@ static void enqueue(unsigned slot, const uint8_t *bytes, size_t size, const rtcp
+     memcpy(packet->bytes, bytes, size);
+ }
+ 
+-bool demo_audio_queue_pcm(const rtcp_audio_format_t *format, const uint8_t *bytes, size_t size)
++bool demo_audio_queue_pcm(const rtcp_audio_format_t *format, const uint8_t *bytes, size_t size,
++                          const volatile sig_atomic_t *stop)
+ {
+     if (!bytes || !format || format->codec != RTCP_AUDIO_LPCM || (format->channels != 1 && format->channels != 2) || !size || size > QUEUE_SIZE * PAYLOAD_MAX || size % (2 * format->channels) || format->stream_slot >= RTCP_AUDIO_MAX_STREAMS)
+         return false;
+@@ -136,7 +137,7 @@ bool demo_audio_queue_pcm(const rtcp_audio_format_t *format, const uint8_t *byte
+         }
+         pthread_mutex_unlock(&player.mutex);
+         rtcp_os_linux.sleep_ms(4);
+-    } while (!demo_stop && rtcp_os_linux.now_ms() < deadline);
++    } while (!*stop && rtcp_os_linux.now_ms() < deadline);
+     return false;
+ }
+ 
+diff --git a/platform/linux/launcher.c b/platform/linux/launcher.c
+index 3f8e0a9..df63d1a 100644
+--- a/platform/linux/launcher.c
++++ b/platform/linux/launcher.c
+@@ -58,6 +58,7 @@ typedef struct
+ static struct
+ {
+     const demo_options_t *options;
++    demo_launcher_controls_t controls;
+     int fb, touch;
+     uint8_t *pixels, *draw;
+     size_t map_size, stride, origin, bytes_per_pixel;
+@@ -97,6 +98,7 @@ static struct
+     carplay_connectivity_view_t connectivity;
+     char theme_path[256], display_path[256];
+     bool initialized, first_frame, projected, want_project, want_local, phone_requested_local, event_connected;
++    rtcp_projection_owner_t projection_owner;
+     uint64_t update_after, receiver_generation, touch_retry;
+ #ifdef CARPLAY_AIC_MPP
+     struct aicfb_alpha_config original_alpha;
+@@ -376,8 +378,8 @@ static void connect_phone(lv_event_t *event)
+     if (ui.event_connected)
+         ui.want_project = true;
+ #ifdef CARPLAY_BLUEZ
+-    else if (ui.options->wireless)
+-        demo_wireless_discoverable();
++    else if (ui.options->wireless && ui.controls.pair)
++        ui.controls.pair(ui.controls.context);
+ #endif
+ }
+ 
+@@ -522,7 +524,10 @@ static void volume_change(lv_event_t *event)
+     unsigned value = lv_slider_get_value(ui.volume_slider);
+     lv_label_set_text_fmt(ui.volume_label, "%u%%", value);
+     if (lv_event_get_code(event) == LV_EVENT_VALUE_CHANGED)
+-        demo_audio_set_local_volume(value);
++    {
++        if (ui.controls.volume)
++            ui.controls.volume(value, ui.controls.context);
++    }
+     else if (lv_event_get_code(event) != LV_EVENT_PRESSED && value != ui.volume)
+     {
+         ui.volume = value;
+@@ -534,7 +539,8 @@ static void mute_mic(lv_event_t *event)
+ {
+     (void)event;
+     ui.mic_muted = !ui.mic_muted;
+-    demo_audio_set_mic_muted(ui.mic_muted);
++    if (ui.controls.mute)
++        ui.controls.mute(ui.mic_muted, ui.controls.context);
+     carplay_ui_set_text(ui.mic_caption, ui.mic_muted ? "Unmute microphone" : "Mute microphone");
+     setting_save("mic-muted", ui.mic_muted);
+ }
+@@ -643,13 +649,11 @@ static void build_settings(lv_obj_t *parent)
+     carplay_settings_slider_build(sound, 0, "Media volume", &carplay_icon_volume_29, &ui.volume_label,
+                                   &ui.volume_slider, 0, 100, volume_change, "Adjust local audio output");
+     ui.volume = setting_load("volume", 100, 100);
+-    demo_audio_set_local_volume(ui.volume);
+     lv_slider_set_value(ui.volume_slider, ui.volume, LV_ANIM_OFF);
+     lv_label_set_text_fmt(ui.volume_label, "%u%%", ui.volume);
+     lv_obj_t *audio = carplay_settings_list(sound, CARPLAY_SETTINGS_DETAIL_WIDTH - 4, LV_SIZE_CONTENT);
+     lv_obj_set_y(audio, 142);
+     ui.mic_muted = setting_load("mic-muted", 0, 1);
+-    demo_audio_set_mic_muted(ui.mic_muted);
+     ui.mic_caption = lv_obj_get_child(carplay_settings_row(audio, ui.mic_muted ? "Unmute microphone" : "Mute microphone",
+                                                            NULL, false, mute_mic, NULL),
+                                       0);
+@@ -682,7 +686,8 @@ static void select_display(lv_event_t *event)
+ #ifdef CARPLAY_BLUEZ
+ static void confirm_pairing(lv_event_t *event)
+ {
+-    demo_wireless_confirm(lv_event_get_user_data(event) != NULL);
++    if (ui.controls.confirm)
++        ui.controls.confirm(lv_event_get_user_data(event) != NULL, ui.controls.context);
+     lv_obj_add_flag(ui.pair_panel, LV_OBJ_FLAG_HIDDEN);
+ }
+ #endif
+@@ -747,14 +752,9 @@ static void build_pages(void)
+ 
+ static void refresh_phone(const demo_launcher_snapshot_t *snapshot)
+ {
+-    carplay_phone_track_t track;
+-    demo_phone_status_t phone;
+-    demo_route_t route;
+-    demo_phone_snapshot(&track, &phone, &route);
+-    if (snapshot->track)
+-        track = *snapshot->track;
+-    if (snapshot->phone)
+-        phone = *snapshot->phone;
++    carplay_phone_track_t track = snapshot->track ? *snapshot->track : (carplay_phone_track_t){ 0 };
++    demo_phone_status_t phone = snapshot->phone ? *snapshot->phone : (demo_phone_status_t){ 0 };
++    demo_route_t route = snapshot->route ? *snapshot->route : (demo_route_t){ 0 };
+     carplay_ui_set_text(ui.dashboard.media, track.title[0] ? track.title : "No media");
+     carplay_ui_set_text(ui.dashboard.artist, track.artist);
+     carplay_ui_set_text(ui.dashboard.playback, track.title[0] && track.playing ? "Playing" : "");
+@@ -851,9 +851,11 @@ static void attach_touch(void)
+         demo_boot_mark("hmi-touch");
+ }
+ 
+-int demo_launcher_open(demo_options_t *options)
++int demo_launcher_open(demo_options_t *options, const demo_launcher_controls_t *controls)
+ {
+     ui.options = options;
++    if (controls)
++        ui.controls = *controls;
+     ui.fb = open(options->framebuffer, O_RDWR | O_CLOEXEC);
+     struct fb_fix_screeninfo fixed;
+     struct fb_var_screeninfo variable;
+@@ -944,6 +946,14 @@ unsigned demo_launcher_touch_limit(void)
+     return ui.touch >= 0 ? ui.touch_limit : 0;
+ }
+ 
++void demo_launcher_sync_audio(void)
++{
++    if (ui.controls.volume)
++        ui.controls.volume(ui.volume, ui.controls.context);
++    if (ui.controls.mute)
++        ui.controls.mute(ui.mic_muted, ui.controls.context);
++}
++
+ static void release_touches(const demo_launcher_commands_t *commands)
+ {
+     memset(ui.report, 0, sizeof(ui.report));
+@@ -998,6 +1008,10 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
+     const rtcp_receiver_state_t *state = &snapshot->receiver;
+     bool replaced = ui.receiver_generation != snapshot->receiver_generation;
+     ui.receiver_generation = snapshot->receiver_generation;
++#ifdef CARPLAY_AIC_MPP
++    ui.screen_owner_changed |= ui.projection_owner != snapshot->projection_owner;
++#endif
++    ui.projection_owner = snapshot->projection_owner;
+     uint64_t now = rtcp_os_linux.now_ms();
+     if (ui.touch < 0 && now >= ui.touch_retry)
+     {
+@@ -1019,7 +1033,7 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
+         ui.sent_appearance = -1;
+         ui.appearance_retry = 0;
+     }
+-    if (state->input_ready && ui.sent_appearance != ui.phone_appearance && now >= ui.appearance_retry)
++    if (state->input_ready && commands && commands->set_appearance && ui.sent_appearance != ui.phone_appearance && now >= ui.appearance_retry)
+     {
+         if (commands->set_appearance((rtcp_appearance_setting_t)ui.phone_appearance, commands->context) == RTCP_OK)
+             ui.sent_appearance = ui.phone_appearance;
+@@ -1039,7 +1053,7 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
+         ui.want_local = false;
+         show_page(0);
+     }
+-    if (ui.want_project && state->input_ready)
++    if (ui.want_project && state->input_ready && commands && commands->set_projection)
+     {
+ #ifdef CARPLAY_AIC_MPP
+         ui.screen_owner_changed = false;
+@@ -1051,7 +1065,8 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
+         {
+             carplay_fusion_resume_projection_on_frame();
+             ui.resume_until = now + 5000;
+-            commands->request_keyframe(commands->context);
++            if (commands->request_keyframe)
++                commands->request_keyframe(commands->context);
+         }
+ #endif
+     }
+@@ -1172,7 +1187,7 @@ void demo_launcher_step(const demo_launcher_commands_t *commands,
+ #ifdef CARPLAY_BLUEZ
+         if (ui.pair_panel)
+         {
+-            int passkey = demo_wireless_passkey();
++            int passkey = snapshot->passkey;
+             if (passkey >= 0 && !ui.projected)
+             {
+                 lv_label_set_text_fmt(ui.pair_code, "Bluetooth pairing code: %06d", passkey);
+diff --git a/platform/linux/linux_demo.h b/platform/linux/linux_demo.h
+index 6ab82f4..e9d2d8c 100644
+--- a/platform/linux/linux_demo.h
++++ b/platform/linux/linux_demo.h
+@@ -23,6 +23,15 @@ typedef enum
+ 
+ typedef struct demo_mfi demo_mfi_t;
+ 
++typedef struct
++{
++    void (*pair)(void *context);
++    void (*confirm)(bool accept, void *context);
++    void (*volume)(unsigned percent, void *context);
++    void (*mute)(bool muted, void *context);
++    void *context;
++} demo_launcher_controls_t;
++
+ typedef struct
+ {
+     const char *directory;
+@@ -43,6 +52,7 @@ typedef struct
+     uint16_t width;
+     uint16_t height;
+     uint8_t fps;
++    uint8_t touch_limit;
+     bool fps_override;
+     uint16_t port;
+     bool wired;
+@@ -118,6 +128,8 @@ void demo_wireless_step(rtcp_receiver_t *receiver, const char *ip, bool active);
+ void demo_wireless_backend(rtcp_iap2_backend_t *backend);
+ void demo_wireless_close(void);
+ int demo_wireless_passkey(void);
++uint64_t demo_wireless_pairing_id(void);
++void demo_wireless_set_pairing_client(bool available);
+ void demo_wireless_confirm(bool accept);
+ void demo_wireless_discoverable(void);
+ #endif
+@@ -132,7 +144,8 @@ int demo_pcm_mic_next(const uint8_t **bytes, uint64_t *timestamp);
+ void demo_pcm_mic_consume(void);
+ void demo_pcm_mic_close(void);
+ #endif
+-bool demo_audio_queue_pcm(const rtcp_audio_format_t *format, const uint8_t *bytes, size_t size);
++bool demo_audio_queue_pcm(const rtcp_audio_format_t *format, const uint8_t *bytes, size_t size,
++                          const volatile sig_atomic_t *stop);
+ void demo_audio_set_local_volume(unsigned percent);
+ void demo_audio_set_mic_muted(bool muted);
+ #endif
+@@ -167,11 +180,14 @@ typedef struct
+     bool androidauto, session_ready;
+     const projection_track_t *track;
+     const demo_phone_status_t *phone;
++    const demo_route_t *route;
++    int passkey;
+ } demo_launcher_snapshot_t;
+ 
+-int demo_launcher_open(demo_options_t *options);
++int demo_launcher_open(demo_options_t *options, const demo_launcher_controls_t *controls);
+ unsigned demo_launcher_touch_limit(void);
+ bool demo_launcher_show_local(void *context);
++void demo_launcher_sync_audio(void);
+ void demo_launcher_attach_media(rtcp_media_backend_t *media);
+ uint16_t demo_launcher_projection_width(void);
+ void demo_launcher_apply_layout(void);
+diff --git a/platform/linux/main.c b/platform/linux/main.c
+index 0ff217b..2f47af9 100644
+--- a/platform/linux/main.c
++++ b/platform/linux/main.c
+@@ -7,8 +7,6 @@
+ #include <getopt.h>
+ #include <ifaddrs.h>
+ #include <linux/rtnetlink.h>
+-#include <pthread.h>
+-#include <stdatomic.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -26,8 +24,8 @@
+ #include "rtcp/version.h"
+ #include "rtcp_linux.h"
+ #include "receiver_session.h"
++#include "service_ipc.h"
+ 
+-#ifdef CARPLAY_LVGL
+ #include "../../assets/rt-carplay-oem-png.h"
+ 
+ static const rtcp_oem_icon_t demo_oem_icon = {
+@@ -37,39 +35,10 @@ static const rtcp_oem_icon_t demo_oem_icon = {
+     .height_pixels = CARPLAY_DEMO_OEM_ICON_SIZE,
+ };
+ 
+-static int launcher_set_projection(bool enabled, void *context)
+-{
+-    rtcp_receiver_t *receiver = *(rtcp_receiver_t **)context;
+-    return rtcp_receiver_set_projection_enabled(receiver, enabled);
+-}
+-
+-static int launcher_set_appearance(rtcp_appearance_setting_t appearance, void *context)
+-{
+-    return rtcp_receiver_set_appearance(*(rtcp_receiver_t **)context, appearance, false, false);
+-}
+-
+-static void launcher_request_keyframe(void *context)
+-{
+-    rtcp_receiver_t *receiver = *(rtcp_receiver_t **)context;
+-    rtcp_receiver_request_screen_keyframe(receiver);
+-}
+-
+-static void launcher_send_touch(const rtcp_touch_contact_t *contacts, void *context)
+-{
+-    rtcp_receiver_t *receiver = *(rtcp_receiver_t **)context;
+-    if (receiver)
+-        rtcp_receiver_send_touch(receiver, contacts);
+-}
+-#endif
+-
+ static const char demo_name[] = "Luban CarPlay";
+ static const char default_state_directory[] = "/var/lib/carplay";
+ static char active_interface[IF_NAMESIZE];
+ static struct rtcp_net network;
+-static pthread_mutex_t metadata_lock = PTHREAD_MUTEX_INITIALIZER;
+-static carplay_phone_track_t current_track;
+-static demo_phone_status_t current_phone;
+-static demo_route_t current_route;
+ volatile sig_atomic_t demo_stop;
+ 
+ static void stop(int signal_number)
+@@ -78,86 +47,6 @@ static void stop(int signal_number)
+     demo_stop = 1;
+ }
+ 
+-void demo_track_update(const rtcp_now_playing_details_t *update, void *context)
+-{
+-    (void)context;
+-    pthread_mutex_lock(&metadata_lock);
+-    carplay_phone_track_update(&current_track, update, false);
+-    pthread_mutex_unlock(&metadata_lock);
+-}
+-
+-void demo_phone_update(const rtcp_phone_status_t *update, void *context)
+-{
+-    (void)context;
+-    pthread_mutex_lock(&metadata_lock);
+-    switch (update->kind)
+-    {
+-    case RTCP_PHONE_STATUS_INVALIDATED:
+-        current_phone = (demo_phone_status_t){ 0 };
+-        break;
+-    case RTCP_PHONE_STATUS_POWER:
+-        if (update->data.power.has_battery_level)
+-        {
+-            current_phone.battery = update->data.power.battery_level;
+-            current_phone.has_battery = current_phone.battery <= 100;
+-        }
+-        if (update->data.power.has_charging_state)
+-        {
+-            current_phone.has_charging = true;
+-            current_phone.charging = update->data.power.charging_state;
+-        }
+-        break;
+-    case RTCP_PHONE_STATUS_CELLULAR:
+-        if (update->data.cellular.carrier)
+-            snprintf(current_phone.carrier, sizeof(current_phone.carrier), "%s", update->data.cellular.carrier);
+-        if (update->data.cellular.signal_strength)
+-        {
+-            current_phone.has_signal = update->data.cellular.signal_strength_count > 0;
+-            if (current_phone.has_signal)
+-                current_phone.signal = update->data.cellular.signal_strength[0];
+-        }
+-        if (update->data.cellular.has_airplane_mode)
+-            current_phone.airplane = update->data.cellular.airplane_mode;
+-        break;
+-    case RTCP_PHONE_STATUS_CALL:
+-        if (update->data.call.has_status)
+-        {
+-            current_phone.has_call = true;
+-            current_phone.call = update->data.call.status;
+-        }
+-        break;
+-    }
+-    pthread_mutex_unlock(&metadata_lock);
+-}
+-
+-void demo_route_update(const rtcp_route_details_t *update, void *context)
+-{
+-    (void)context;
+-    pthread_mutex_lock(&metadata_lock);
+-    if (update->invalidated)
+-        current_route = (demo_route_t){ 0 };
+-    else
+-    {
+-        const rtcp_route_guidance_t *route = &update->guidance;
+-        if (route->road)
+-            snprintf(current_route.road, sizeof(current_route.road), "%s", route->road);
+-        if (route->destination)
+-            snprintf(current_route.destination, sizeof(current_route.destination), "%s", route->destination);
+-        if (route->distance_to_maneuver)
+-            snprintf(current_route.distance, sizeof(current_route.distance), "%s", route->distance_to_maneuver);
+-    }
+-    pthread_mutex_unlock(&metadata_lock);
+-}
+-
+-void demo_phone_snapshot(carplay_phone_track_t *track, demo_phone_status_t *phone, demo_route_t *route)
+-{
+-    pthread_mutex_lock(&metadata_lock);
+-    *track = current_track;
+-    *phone = current_phone;
+-    *route = current_route;
+-    pthread_mutex_unlock(&metadata_lock);
+-}
+-
+ static int listen_on_interface(uint8_t family, uint16_t port)
+ {
+     return rtcp_net_linux_listen_on(family, port, active_interface);
+@@ -282,11 +171,11 @@ static void usage(FILE *stream)
+     fprintf(stream, "rt-carplay-demo androidauto-usb auto|BUS-PORT[.PORT] CERT.pem KEY.pem CA.pem PEER_NAME > video.h264\n");
+ #endif
+ #endif
+-    fprintf(stream, "rt-carplay-demo [--wired | --lan IFACE] [--headless]\n"
++    fprintf(stream, "carplayd [--wired | --lan IFACE] [--headless]\n"
+                     "  --wireless AP_IFACE --ap-config FILE --bluetooth-adapter hci0\n"
+-                    "  --state-dir DIR --framebuffer DEVICE --touch DEVICE --i2c DEVICE\n"
++                    "  --state-dir DIR --i2c DEVICE\n"
+                     "  --mfi-mode hardware|software|auto --mfi-cert DER --mfi-key DER --mfi-protocol 2|3\n"
+-                    "  --playback PCM --capture PCM --port PORT --fps 30|60 --gnss TTY\n"
++                    "  --playback PCM --capture PCM --port PORT --width PX --height PX --fps 30|60 --gnss TTY\n"
+                     "  --help --version\n");
+ }
+ 
+@@ -339,42 +228,42 @@ static bool same_endpoint(const demo_endpoint_t *left, const demo_endpoint_t *ri
+            !strcmp(left->address, right->address);
+ }
+ 
+-typedef struct
++static void publish_status(demo_service_ipc_t *ipc, const rtcp_receiver_state_t *state, bool wired,
++                           const demo_options_t *options, const airplay_info_plist_config_t *info)
+ {
+-    const demo_options_t *options;
+-    demo_identity_t *identity;
+-    rtcp_pairing_provider_t *pairing;
+-    demo_mfi_t **mfi;
+-    int *lock;
+-    bool identity_ready;
+-    int result;
+-    atomic_bool finished;
+-} demo_credentials_t;
+-
+-static void *prepare_credentials(void *data)
+-{
+-    demo_credentials_t *credentials = data;
+-    const demo_options_t *options = credentials->options;
+-    credentials->result = RTCP_EIO;
+-    if (*credentials->lock < 0)
+-        *credentials->lock = lock_directory(options->directory);
+-    if (!credentials->identity_ready && *credentials->lock >= 0)
+-    {
+-        int status = demo_identity_open(credentials->identity, options->directory, credentials->pairing);
+-        credentials->identity_ready = status == RTCP_OK;
+-        if (status != RTCP_OK)
+-            fprintf(stderr, "carplay: could not load identity and pair records (%d)\n", status);
+-    }
+-    if (credentials->identity_ready)
+-    {
+-        bool use_mfi = options->wired || options->wireless || options->mfi_mode != DEMO_MFI_DEFAULT;
+-        credentials->result = use_mfi ? demo_mfi_open(options, credentials->mfi) : RTCP_OK;
+-    }
+-    atomic_store(&credentials->finished, true);
+-    return NULL;
++    carplay_phone_track_t track;
++    demo_phone_status_t phone;
++    demo_route_t route;
++    demo_phone_snapshot(&track, &phone, &route);
++    demo_service_status_t status = {
++        .flags = (state->running ? DEMO_RUNNING : 0) | (state->transport_connected ? DEMO_TRANSPORT : 0) |
++                 (state->authenticated ? DEMO_AUTHENTICATED : 0) | (state->session_established ? DEMO_SESSION : 0) |
++                 (state->video_ready ? DEMO_VIDEO : 0) | (state->audio_ready ? DEMO_AUDIO : 0) |
++                 (state->input_ready ? DEMO_INPUT : 0) | (wired ? DEMO_WIRED : 0) |
++                 (options->wireless ? DEMO_WIRELESS : 0) | (track.playing ? DEMO_PLAYING : 0) |
++                 (phone.has_battery ? DEMO_BATTERY : 0) | (phone.has_charging ? DEMO_CHARGING : 0) |
++                 (phone.has_signal ? DEMO_SIGNAL : 0) | (phone.has_call ? DEMO_CALL : 0) |
++                 (phone.airplane ? DEMO_AIRPLANE : 0),
++        .owner = rtcp_receiver_get_projection_owner(ipc->receiver),
++        .stream = rtcp_receiver_get_projection_stream_generation(ipc->receiver),
++        .session = ipc->status.session, .host_ui = ipc->status.host_ui, .passkey = -1,
++        .width = info->width_pixels, .height = info->height_pixels, .fps = info->max_fps,
++        .battery = phone.battery, .charging = phone.charging, .signal = phone.signal, .call = phone.call,
++    };
++#ifdef CARPLAY_BLUEZ
++    status.passkey = demo_wireless_passkey();
++    status.pairing = demo_wireless_pairing_id();
++#endif
++    memcpy(status.title, track.title, sizeof(status.title));
++    memcpy(status.artist, track.artist, sizeof(status.artist));
++    memcpy(status.carrier, phone.carrier, sizeof(status.carrier));
++    memcpy(status.road, route.road, sizeof(status.road));
++    memcpy(status.destination, route.destination, sizeof(status.destination));
++    memcpy(status.distance, route.distance, sizeof(status.distance));
++    demo_ipc_publish(ipc, &status);
+ }
+ 
+-static int run(demo_options_t *options, int *state_lock)
++static int run(demo_options_t *options)
+ {
+     rtcp_receiver_config_t config = { 0 };
+     demo_identity_t identity = { 0 };
+@@ -382,61 +271,26 @@ static int run(demo_options_t *options, int *state_lock)
+     rtcp_receiver_t *receiver = NULL;
+     mdns_responder_t *mdns = NULL;
+     int route_watch = -1;
+-    int result = RTCP_OK;
+-#ifdef CARPLAY_LVGL
+-    bool launcher_ready = !options->headless && demo_launcher_open(options) == RTCP_OK;
+-    if (!options->headless && !launcher_ready)
+-        fprintf(stderr, "carplay: local framebuffer unavailable\n");
+-    const demo_launcher_commands_t launcher = {
+-        .set_projection = launcher_set_projection,
+-        .request_keyframe = launcher_request_keyframe,
+-        .send_touch = launcher_send_touch,
+-        .set_appearance = launcher_set_appearance,
+-        .context = &receiver,
+-    };
+-    uint64_t receiver_generation = 0;
+-#endif
+-    demo_credentials_t credentials = {
+-        .options = options,
+-        .identity = &identity,
+-        .pairing = &config.platform.pairing,
+-        .mfi = &mfi,
+-        .lock = state_lock,
++    demo_service_ipc_t ipc;
++    int result = demo_ipc_open(&ipc, options->directory);
++    if (result != RTCP_OK)
++        return result;
++    airplay_info_plist_config_t info = {
++        .device_id = identity.device_id, .name = demo_name, .model = "ArtInChip",
++        .width_pixels = options->width, .height_pixels = options->height, .max_fps = options->fps,
++        .oem_icons = &demo_oem_icon, .oem_icon_count = 1, .oem_icon_label = "rt-carplay",
+     };
+-    while (!demo_stop)
++    publish_status(&ipc, &(rtcp_receiver_state_t){ 0 }, false, options, &info);
++    result = demo_identity_open(&identity, options->directory, &config.platform.pairing);
++    if (result != RTCP_OK)
+     {
+-#ifdef CARPLAY_LVGL
+-        pthread_t startup;
+-        atomic_store(&credentials.finished, false);
+-        if (launcher_ready && pthread_create(&startup, NULL, prepare_credentials, &credentials) == 0)
+-        {
+-            while (!demo_stop && !atomic_load(&credentials.finished))
+-            {
+-                demo_launcher_step(&launcher, &(demo_launcher_snapshot_t){ 0 });
+-                rtcp_os_linux.sleep_ms(10);
+-            }
+-            pthread_join(startup, NULL);
+-        }
+-        else
+-#endif
+-            prepare_credentials(&credentials);
+-        if (credentials.result == RTCP_OK)
+-            break;
+-#ifdef CARPLAY_LVGL
+-        if (launcher_ready)
+-        {
+-            uint64_t retry_at = rtcp_os_linux.now_ms() + 3000;
+-            while (!demo_stop && rtcp_os_linux.now_ms() < retry_at)
+-            {
+-                demo_launcher_step(&launcher, &(demo_launcher_snapshot_t){ 0 });
+-                rtcp_os_linux.sleep_ms(10);
+-            }
+-            continue;
+-        }
+-#endif
+-        result = RTCP_EIO;
++        fprintf(stderr, "carplay: could not load identity and pair records (%d)\n", result);
+         goto done;
+     }
++    if (options->wired || options->wireless || options->mfi_mode != DEMO_MFI_DEFAULT)
++        result = demo_mfi_open(options, &mfi);
++    if (result != RTCP_OK)
++        goto done;
+     if (demo_stop)
+     {
+         result = RTCP_OK;
+@@ -447,46 +301,16 @@ static int run(demo_options_t *options, int *state_lock)
+     demo_boot_mark("receiver-identity");
+     if (options->gnss && !demo_gnss_open(options->gnss))
+         fprintf(stderr, "carplay: GNSS unavailable on %s\n", options->gnss);
+-#ifdef CARPLAY_AIC_MPP
+-    if (!options->headless && demo_video_open(options, &config.media) != RTCP_OK)
+-    {
+-        fprintf(stderr, "carplay: hardware video unavailable\n");
+-        demo_video_close();
+-    }
+-#endif
+     bool playback = false, capture = false;
+ #ifdef CARPLAY_ALSA
+     if (!options->headless)
+         demo_audio_open(options, &config.media, &playback, &capture);
+ #endif
+-#ifdef CARPLAY_LVGL
+-    if (launcher_ready)
+-    {
+-        demo_launcher_attach_media(&config.media);
+-        demo_launcher_apply_layout();
+-    }
+-#endif
+-    airplay_info_plist_config_t info = {
+-        .device_id = identity.device_id,
+-        .name = demo_name,
+-        .model = "ArtInChip",
+-        .width_pixels = options->width,
+-        .height_pixels = options->height,
+-        .max_fps = options->fps,
+-        .audio_output = playback,
+-        .audio_input = capture,
+-        .audio_compressed = playback,
+-    };
+-#ifdef CARPLAY_LVGL
+-    if (launcher_ready)
+-        info.width_pixels = demo_launcher_projection_width();
+-    if (!options->headless)
+-    {
+-        info.oem_icons = &demo_oem_icon;
+-        info.oem_icon_count = 1;
+-        info.oem_icon_label = "rt-carplay";
+-    }
+-#endif
++    config.media.on_video = demo_ipc_video;
++    config.media.video_context = &ipc;
++    info.audio_output = playback;
++    info.audio_input = capture;
++    info.audio_compressed = playback;
+     uint8_t plist[AIRPLAY_INFO_PLIST_MAX_BYTES];
+     network = rtcp_net_linux;
+     network.listen = listen_on_interface;
+@@ -498,15 +322,11 @@ static int run(demo_options_t *options, int *state_lock)
+     config.port = options->port;
+     const carplay_session_callbacks_t callbacks = {
+         .now_playing = demo_track_update,
+-#ifdef CARPLAY_LVGL
+-        .host_ui = launcher_ready ? demo_launcher_show_local : NULL,
+-#endif
++        .host_ui = demo_ipc_host_ui,
++        .context = &ipc,
+     };
+     demo_endpoint_t active = { 0 }, candidate = { 0 };
+     rtcp_receiver_state_t previous = { 0 };
+-#ifdef CARPLAY_AIC_MPP
+-    bool previous_projection = false;
+-#endif
+     carplay_connection_retry_t retry = { 0 };
+     uint64_t advertise_after = 0;
+     uint64_t address_rescan = 0;
+@@ -569,16 +389,16 @@ static int run(demo_options_t *options, int *state_lock)
+         )
+             endpoint = lan;
+ 
+-        bool layout_changed = false;
+-#ifdef CARPLAY_LVGL
+-        if (launcher_ready && info.width_pixels != demo_launcher_projection_width())
++        bool layout_changed = info.width_pixels != options->width || info.height_pixels != options->height ||
++                              info.max_fps != options->fps;
++        if (layout_changed)
+         {
+-            layout_changed = true;
+-            info.width_pixels = demo_launcher_projection_width();
++            info.width_pixels = options->width;
++            info.height_pixels = options->height;
++            info.max_fps = options->fps;
+             fprintf(stderr, "carplay: renegotiating display %ux%u @ %u fps\n",
+                     info.width_pixels, info.height_pixels, info.max_fps);
+         }
+-#endif
+         if (layout_changed || !same_endpoint(&candidate, &endpoint))
+         {
+             candidate = endpoint;
+@@ -602,28 +422,19 @@ static int run(demo_options_t *options, int *state_lock)
+                 mdns_responder_close(mdns, &network);
+             mdns_responder_destroy(mdns);
+             mdns = NULL;
++            ipc.receiver = NULL;
++            ipc.touch = -1;
++            demo_ipc_reset_video(&ipc);
+             result = carplay_session_close(&receiver);
+             if (result != RTCP_OK)
+                 goto done;
+-#ifdef CARPLAY_AIC_MPP
+-            demo_video_session(false);
+-#endif
+-#ifdef CARPLAY_LVGL
+-            ++receiver_generation;
+-#endif
++            ++ipc.status.session;
+             demo_track_update(&(rtcp_now_playing_details_t){ .invalidated = true }, NULL);
+             previous = (rtcp_receiver_state_t){ 0 };
+-#ifdef CARPLAY_AIC_MPP
+-            previous_projection = false;
+-#endif
+         }
+-#ifdef CARPLAY_LVGL
+-        if (layout_changed)
+-            demo_launcher_apply_layout();
+-#endif
+         if (!receiver && endpoint.address[0] && !carplay_retry_remaining(&retry, (uint32_t)now))
+         {
+-            info.width_physical_mm = (uint16_t)((200U * info.width_pixels + options->width / 2U) / options->width);
++            info.width_physical_mm = (uint16_t)((200U * info.width_pixels + 512U) / 1024U);
+             if (!airplay_info_plist_build(&info, plist, sizeof(plist), &config.platform.info_plist_len))
+             {
+                 result = RTCP_EINVAL;
+@@ -648,9 +459,8 @@ static int run(demo_options_t *options, int *state_lock)
+             else
+             {
+                 active = endpoint;
+-#ifdef CARPLAY_LVGL
+-                ++receiver_generation;
+-#endif
++                ipc.receiver = receiver;
++                ++ipc.status.session;
+                 fprintf(stderr, "carplay: RTSP ready on %s [%s]:%u, display %ux%u @ %u fps\n", active.interface,
+                         active.address, rtcp_receiver_port(receiver), info.width_pixels, info.height_pixels, info.max_fps);
+                 demo_boot_mark(active.generation ? "wired-listener" : options->wireless ? "wireless-listener"
+@@ -687,6 +497,16 @@ static int run(demo_options_t *options, int *state_lock)
+             state.input_ready != previous.input_ready || state.video_ready != previous.video_ready)
+             fprintf(stderr, "carplay: %s RTSP tcp=%u record=%u event=%u screen=%u\n", active.interface,
+                     state.transport_connected, state.session_established, state.input_ready, state.video_ready);
++        if ((previous.transport_connected && !state.transport_connected) ||
++            (previous.session_established && !state.session_established))
++        {
++            ++ipc.status.session;
++            demo_track_update(&(rtcp_now_playing_details_t){ .invalidated = true }, NULL);
++        }
++        if (!state.input_ready)
++            ipc.touch = -1;
++        if (previous.video_ready && !state.video_ready)
++            demo_ipc_reset_video(&ipc);
+         previous = state;
+         if (mdns)
+             mdns_responder_poll(mdns, &network, 0);
+@@ -694,33 +514,13 @@ static int run(demo_options_t *options, int *state_lock)
+         if (receiver && active.generation)
+             demo_wired_publish(active.generation, rtcp_receiver_port(receiver), &state);
+ #endif
+-        bool projection = false;
+-#ifdef CARPLAY_AIC_MPP
+-        demo_video_session(state.video_ready);
+-        if (receiver && demo_video_needs_keyframe())
+-            rtcp_receiver_request_screen_keyframe(receiver);
+-        projection = state.input_ready && demo_video_visible();
+-        if (projection && !previous_projection)
+-            demo_boot_mark(active.generation ? "wired-video" : options->wireless ? "wireless-video"
+-                                                                                 : "lan-video");
+-        previous_projection = projection;
+-#endif
+-#ifdef CARPLAY_LVGL
+-        const demo_launcher_snapshot_t snapshot = {
+-            .receiver = state,
+-            .projection_owner = rtcp_receiver_get_projection_owner(receiver),
+-            .stream_generation = rtcp_receiver_get_projection_stream_generation(receiver),
+-            .receiver_generation = receiver_generation,
+-            .wired = active.generation != 0,
+-            .projection_visible = projection,
+-        };
+-        demo_launcher_step(&launcher, &snapshot);
+-#else
+-        (void)projection;
+-#endif
++        bool wired = receiver && active.generation;
++        publish_status(&ipc, &state, wired, options, &info);
++        demo_ipc_step(&ipc, options, receiver);
+     }
+     result = RTCP_OK;
+ done:
++    demo_ipc_close(&ipc, options->directory);
+     if (route_watch >= 0)
+         close(route_watch);
+ #ifdef CARPLAY_USB
+@@ -733,14 +533,8 @@ done:
+ #ifdef CARPLAY_BLUEZ
+     demo_wireless_close();
+ #endif
+-#ifdef CARPLAY_AIC_MPP
+-    demo_video_close();
+-#endif
+ #ifdef CARPLAY_ALSA
+     demo_audio_close();
+-#endif
+-#ifdef CARPLAY_LVGL
+-    demo_launcher_close();
+ #endif
+     demo_mfi_close(mfi);
+     demo_gnss_close();
+@@ -826,6 +620,8 @@ int main(int argc, char **argv)
+         OPTION_PLAYBACK,
+         OPTION_CAPTURE,
+         OPTION_PORT,
++        OPTION_WIDTH,
++        OPTION_HEIGHT,
+         OPTION_FPS,
+         OPTION_GNSS
+     };
+@@ -847,6 +643,8 @@ int main(int argc, char **argv)
+         { "playback", required_argument, NULL, OPTION_PLAYBACK },
+         { "capture", required_argument, NULL, OPTION_CAPTURE },
+         { "port", required_argument, NULL, OPTION_PORT },
++        { "width", required_argument, NULL, OPTION_WIDTH },
++        { "height", required_argument, NULL, OPTION_HEIGHT },
+         { "gnss", required_argument, NULL, OPTION_GNSS },
+         { "fps", required_argument, NULL, OPTION_FPS },
+         { "help", no_argument, NULL, 'h' },
+@@ -865,6 +663,7 @@ int main(int argc, char **argv)
+         .width = 1024,
+         .height = 600,
+         .fps = 30,
++        .touch_limit = RTCP_TOUCH_CONTACTS,
+         .wired = true,
+     };
+     int option;
+@@ -940,6 +739,15 @@ int main(int argc, char **argv)
+                 return 2;
+             options.port = (uint16_t)value;
+             break;
++        case OPTION_WIDTH:
++        case OPTION_HEIGHT:
++            if (!number(optarg, UINT16_MAX, &value) || !value)
++                return 2;
++            if (option == OPTION_WIDTH)
++                options.width = (uint16_t)value;
++            else
++                options.height = (uint16_t)value;
++            break;
+         case OPTION_FPS:
+             if (!number(optarg, 60, &value) || (value != 30 && value != 60))
+                 return 2;
+@@ -985,18 +793,14 @@ int main(int argc, char **argv)
+         int error = errno;
+         fprintf(stderr, "carplay: cannot use state directory %s: %s\n", options.directory,
+                 error == EWOULDBLOCK ? "state lock in use by another instance" : strerror(error));
+-#ifdef CARPLAY_LVGL
+-        if (options.headless || (error != EROFS && error != EIO && error != ENOENT))
+-#endif
+-            return 1;
++        return 1;
+     }
+     struct sigaction action = { .sa_handler = stop };
+     sigemptyset(&action.sa_mask);
+     sigaction(SIGINT, &action, NULL);
+     sigaction(SIGTERM, &action, NULL);
+     signal(SIGPIPE, SIG_IGN);
+-    int result = run(&options, &lock);
+-    if (lock >= 0)
+-        close(lock);
++    int result = run(&options);
++    close(lock);
+     return result == RTCP_OK ? 0 : 1;
+ }
+diff --git a/platform/linux/wireless.c b/platform/linux/wireless.c
+index 0445529..f44a452 100644
+--- a/platform/linux/wireless.c
++++ b/platform/linux/wireless.c
+@@ -72,6 +72,8 @@ static struct
+     radio_step_t step;
+     char *bluez_owner;
+     int fd, passkey;
++    bool pairing_client;
++    uint64_t pairing_id;
+     uint64_t deadline, retry, attempt_deadline, rfcomm_started;
+     const char *attempt_stage;
+     iap2_session_t *link, *tunnel;
+@@ -179,17 +181,18 @@ static void method(GDBusConnection *connection, const gchar *sender, const gchar
+         const char *device;
+         guint32 key;
+         g_variant_get(arguments, "(&ou)", &device, &key);
+-        if (radio.receiver && adapter_peer(device) && !radio.options->headless && key <= 999999)
++        if (radio.receiver && adapter_peer(device) && radio.pairing_client && key <= 999999)
+         {
+             demo_wireless_confirm(false);
+             radio.confirmation = g_object_ref(invocation);
+             radio.passkey = (int)key;
++            ++radio.pairing_id;
+             radio.deadline = rtcp_os_linux.now_ms() + 30000;
+-            fprintf(stderr, "carplay: Bluetooth pairing awaiting confirmation on the launcher\n");
++            fprintf(stderr, "carplay: Bluetooth pairing awaiting host confirmation\n");
+             return;
+         }
+-        fprintf(stderr, "carplay: Bluetooth pairing confirmation rejected: receiver, adapter or launcher unavailable\n");
+-        g_dbus_method_invocation_return_dbus_error(invocation, "org.bluez.Error.Rejected", "Confirmation requires the launcher");
++        fprintf(stderr, "carplay: Bluetooth pairing confirmation rejected: receiver, adapter or pairing client unavailable\n");
++        g_dbus_method_invocation_return_dbus_error(invocation, "org.bluez.Error.Rejected", "Confirmation requires a pairing client");
+         return;
+     }
+     else if (!strcmp(operation, "AuthorizeService"))
+@@ -387,6 +390,18 @@ int demo_wireless_passkey(void)
+     return radio.passkey;
+ }
+ 
++uint64_t demo_wireless_pairing_id(void)
++{
++    return radio.confirmation ? radio.pairing_id : 0;
++}
++
++void demo_wireless_set_pairing_client(bool available)
++{
++    radio.pairing_client = available;
++    if (!available)
++        demo_wireless_confirm(false);
++}
++
+ static bool get_wifi(iap2_session_wifi_t *output, void *context)
+ {
+     (void)context;
+@@ -607,7 +622,7 @@ void demo_wireless_step(rtcp_receiver_t *receiver, const char *ip, bool active)
+             radio.retry = now + 2000;
+         }
+     }
+-    if (radio.receiver && radio.step == RADIO_READY &&
++    if (radio.receiver && radio.pairing_client && radio.step == RADIO_READY &&
+         (radio.discovery_requested || !radio.startup_discovery_opened) && now >= radio.retry)
+     {
+         radio.step = RADIO_PAIRABLE_TIMEOUT;
+diff --git a/platform/linux/launcher_main.c b/platform/linux/launcher_main.c
+new file mode 100644
+index 0000000..b3c807d
+--- /dev/null
++++ b/platform/linux/launcher_main.c
+@@ -0,0 +1,374 @@
++#define _GNU_SOURCE
++#include "service_ipc.h"
++
++#include <errno.h>
++#include <getopt.h>
++#include <inttypes.h>
++#include <poll.h>
++#include <stdarg.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/socket.h>
++#include <unistd.h>
++
++#include "rtcp_linux.h"
++
++typedef struct
++{
++    int control;
++    demo_service_status_t status;
++    unsigned width, height, fps, touches;
++#ifdef CARPLAY_AIC_MPP
++    int video;
++    bool decoder;
++    uint8_t header[DEMO_VIDEO_HEADER];
++    uint8_t *payload;
++    size_t received;
++    demo_video_header_t packet;
++#endif
++} launcher_client_t;
++
++static volatile sig_atomic_t stopping;
++
++static void stop(int signal_number)
++{
++    (void)signal_number;
++    stopping = 1;
++}
++
++static int exchange(launcher_client_t *client, const char *request, char reply[DEMO_CONTROL_MAX])
++{
++    if (client->control < 0)
++        return RTCP_ESTATE;
++    size_t size = strlen(request);
++    struct pollfd descriptor = { .fd = client->control, .events = POLLIN };
++    if (send(client->control, request, size, MSG_NOSIGNAL) == (ssize_t)size && poll(&descriptor, 1, 150) > 0)
++    {
++        ssize_t received = recv(client->control, reply, DEMO_CONTROL_MAX - 1, MSG_TRUNC);
++        if (received > 0 && received < DEMO_CONTROL_MAX)
++        {
++            reply[received] = '\0';
++            return RTCP_OK;
++        }
++    }
++    close(client->control);
++    client->control = -1;
++    return RTCP_EIO;
++}
++
++static int command(launcher_client_t *client, const char *format, ...)
++{
++    char request[128], reply[DEMO_CONTROL_MAX];
++    va_list args;
++    va_start(args, format);
++    int length = vsnprintf(request, sizeof(request), format, args);
++    va_end(args);
++    if (length < 0 || (size_t)length >= sizeof(request))
++        return RTCP_EINVAL;
++    int result = exchange(client, request, reply);
++    if (result != RTCP_OK)
++        return result;
++    if (!strcmp(reply, "OK 0"))
++        return RTCP_OK;
++    return sscanf(reply, "ERR %d", &result) == 1 ? result : RTCP_EIO;
++}
++
++static int projection(bool enabled, void *context)
++{
++    launcher_client_t *client = context;
++    return command(client, "PROJECTION %" PRIu64 " %u", client->status.session, (unsigned)enabled);
++}
++
++static int appearance(rtcp_appearance_setting_t value, void *context)
++{
++    launcher_client_t *client = context;
++    return command(client, "APPEARANCE %" PRIu64 " %u 0 0", client->status.session, (unsigned)value);
++}
++
++static void keyframe(void *context)
++{
++    launcher_client_t *client = context;
++    command(client, "KEYFRAME %" PRIu64, client->status.session);
++}
++
++static void touch(const rtcp_touch_contact_t *contacts, void *context)
++{
++    launcher_client_t *client = context;
++    command(client, "TOUCH %" PRIu64 " %u %u %u %u %u %u", client->status.session,
++            (unsigned)contacts[0].x, (unsigned)contacts[0].y, (unsigned)contacts[0].down,
++            (unsigned)contacts[1].x, (unsigned)contacts[1].y, (unsigned)contacts[1].down);
++}
++
++static void pair(void *context)
++{
++    command(context, "PAIR");
++}
++
++static void confirm(bool accept, void *context)
++{
++    launcher_client_t *client = context;
++    command(client, "CONFIRM %" PRIu64 " %u", client->status.pairing, (unsigned)accept);
++}
++
++static void volume(unsigned value, void *context)
++{
++    command(context, "VOLUME %u", value);
++}
++
++static void mute(bool muted, void *context)
++{
++    command(context, "MUTE %u", (unsigned)muted);
++}
++
++static void close_control(launcher_client_t *client)
++{
++    if (client->control >= 0)
++        close(client->control);
++    client->control = -1;
++    client->status = (demo_service_status_t){ .passkey = -1 };
++    client->width = client->height = client->fps = client->touches = 0;
++}
++
++static bool sync_display(launcher_client_t *client, const demo_options_t *options)
++{
++    unsigned width = demo_launcher_projection_width();
++    unsigned touches = demo_launcher_touch_limit();
++    if (touches > RTCP_TOUCH_CONTACTS)
++        touches = RTCP_TOUCH_CONTACTS;
++    if (width == client->width && options->height == client->height && options->fps == client->fps && touches == client->touches)
++        return true;
++    if (command(client, "DISPLAY %u %u %u %u", width, (unsigned)options->height, (unsigned)options->fps, touches) != RTCP_OK)
++        return false;
++    demo_launcher_apply_layout();
++    client->width = width;
++    client->height = options->height;
++    client->fps = options->fps;
++    client->touches = touches;
++    return true;
++}
++
++#ifdef CARPLAY_AIC_MPP
++static void close_video(launcher_client_t *client)
++{
++    if (client->video >= 0)
++        close(client->video);
++    client->video = -1;
++    client->received = 0;
++    client->packet.size = 0;
++    demo_video_session(false);
++}
++
++static void pump_video(launcher_client_t *client, const char *directory)
++{
++    if (!client->decoder)
++        return;
++    if (client->video < 0)
++        client->video = demo_socket_connect(directory, DEMO_VIDEO_SOCKET, SOCK_STREAM);
++    if (client->video < 0)
++        return;
++    demo_video_session(true);
++    if (demo_video_needs_keyframe())
++        keyframe(client);
++    for (unsigned iteration = 0; iteration < 8; ++iteration)
++    {
++        bool header = client->packet.size == 0;
++        uint8_t *destination = header ? client->header : client->payload;
++        size_t expected = header ? sizeof(client->header) : client->packet.size;
++        ssize_t amount = recv(client->video, destination + client->received, expected - client->received, 0);
++        if (amount <= 0)
++        {
++            if (amount == 0 || (errno != EAGAIN && errno != EINTR))
++                close_video(client);
++            return;
++        }
++        client->received += (size_t)amount;
++        if (client->received < expected)
++            continue;
++        client->received = 0;
++        if (header)
++        {
++            if (!demo_video_decode_header(client->header, &client->packet))
++            {
++                close_video(client);
++                return;
++            }
++        }
++        else
++        {
++            if (client->packet.session == client->status.session && client->packet.stream == client->status.stream)
++                demo_video_enqueue(client->packet.configuration, destination, expected, client->packet.sender_ns / 1000);
++            client->packet.size = 0;
++        }
++    }
++}
++#endif
++
++static bool read_status(launcher_client_t *client, demo_options_t *options)
++{
++    char message[DEMO_CONTROL_MAX];
++    demo_service_status_t status;
++    if (exchange(client, "STATUS", message) != RTCP_OK || !demo_status_decode(message, &status))
++        return false;
++    bool same_session = client->status.session == status.session;
++#ifdef CARPLAY_AIC_MPP
++    if (!same_session || client->status.stream != status.stream)
++        close_video(client);
++#endif
++    if (same_session && client->status.host_ui != status.host_ui)
++        demo_launcher_show_local(NULL);
++    client->status = status;
++    options->wireless = (status.flags & DEMO_WIRELESS) != 0;
++    return true;
++}
++
++static void present(launcher_client_t *client, demo_launcher_commands_t *commands, bool visible)
++{
++    const demo_service_status_t *status = &client->status;
++    unsigned flags = status->flags;
++    bool matching_display = status->width == client->width && status->height == client->height && status->fps == client->fps;
++    carplay_phone_track_t track = { .playing = (flags & DEMO_PLAYING) != 0 };
++    demo_phone_status_t phone = {
++        .battery = (uint16_t)status->battery, .charging = (uint8_t)status->charging, .signal = status->signal,
++        .call = (uint8_t)status->call, .has_battery = (flags & DEMO_BATTERY) != 0,
++        .has_charging = (flags & DEMO_CHARGING) != 0,
++        .has_signal = (flags & DEMO_SIGNAL) != 0, .has_call = (flags & DEMO_CALL) != 0,
++        .airplane = (flags & DEMO_AIRPLANE) != 0,
++    };
++    demo_route_t route;
++    memcpy(track.title, status->title, sizeof(track.title));
++    memcpy(track.artist, status->artist, sizeof(track.artist));
++    memcpy(phone.carrier, status->carrier, sizeof(phone.carrier));
++    memcpy(route.road, status->road, sizeof(route.road));
++    memcpy(route.destination, status->destination, sizeof(route.destination));
++    memcpy(route.distance, status->distance, sizeof(route.distance));
++    const demo_launcher_snapshot_t snapshot = {
++        .receiver = { .running = (flags & DEMO_RUNNING) != 0, .transport_connected = (flags & DEMO_TRANSPORT) != 0,
++                      .authenticated = (flags & DEMO_AUTHENTICATED) != 0, .session_established = (flags & DEMO_SESSION) != 0,
++                      .input_ready = matching_display && (flags & DEMO_INPUT), .video_ready = (flags & DEMO_VIDEO) != 0,
++                      .audio_ready = (flags & DEMO_AUDIO) != 0 },
++        .projection_owner = (rtcp_projection_owner_t)status->owner, .stream_generation = status->stream,
++        .receiver_generation = status->session, .wired = (flags & DEMO_WIRED) != 0,
++        .projection_visible = visible && matching_display && (flags & DEMO_INPUT) && status->owner != RTCP_PROJECTION_HOST,
++        .track = &track, .phone = &phone, .route = &route, .passkey = status->passkey,
++    };
++    demo_launcher_step(commands, &snapshot);
++}
++
++static void usage(FILE *stream)
++{
++    fprintf(stream, "carplay-launcher [--state-dir DIR] [--framebuffer DEVICE] [--touch DEVICE]\n"
++                    "                 [--wireless IFACE | --lan IFACE] [--fps 30|60]\n");
++}
++
++int main(int argc, char **argv)
++{
++    enum { STATE = 256, FRAMEBUFFER, TOUCH, WIRELESS, LAN, FPS };
++    static const struct option arguments[] = {
++        { "state-dir", required_argument, NULL, STATE }, { "framebuffer", required_argument, NULL, FRAMEBUFFER },
++        { "touch", required_argument, NULL, TOUCH }, { "wireless", required_argument, NULL, WIRELESS },
++        { "lan", required_argument, NULL, LAN }, { "fps", required_argument, NULL, FPS },
++        { "help", no_argument, NULL, 'h' }, { 0 },
++    };
++    demo_options_t options = {
++        .directory = "/var/lib/carplay", .framebuffer = "/dev/fb0", .touch = "auto", .fps = 30, .wired = true,
++    };
++    int option;
++    while ((option = getopt_long(argc, argv, "h", arguments, NULL)) != -1)
++    {
++        switch (option)
++        {
++        case STATE: options.directory = optarg; break;
++        case FRAMEBUFFER: options.framebuffer = optarg; break;
++        case TOUCH: options.touch = optarg; break;
++        case WIRELESS: options.wireless = true; options.interface = optarg; break;
++        case LAN: options.wired = options.wireless = false; options.interface = optarg; break;
++        case FPS:
++            if (strcmp(optarg, "30") && strcmp(optarg, "60"))
++                return 2;
++            options.fps = strcmp(optarg, "30") ? 60 : 30;
++            options.fps_override = true;
++            break;
++        case 'h': usage(stdout); return 0;
++        default: return 2;
++        }
++    }
++    if (optind != argc || options.directory[0] != '/')
++        return 2;
++    signal(SIGINT, stop);
++    signal(SIGTERM, stop);
++    launcher_client_t client = { .control = -1, .status.passkey = -1
++#ifdef CARPLAY_AIC_MPP
++        , .video = -1
++#endif
++    };
++    const demo_launcher_controls_t controls = { .pair = pair, .confirm = confirm, .volume = volume, .mute = mute, .context = &client };
++    demo_launcher_commands_t commands = {
++        .set_projection = projection, .request_keyframe = keyframe, .send_touch = touch,
++        .set_appearance = appearance, .context = &client,
++    };
++    if (demo_launcher_open(&options, &controls) != RTCP_OK)
++    {
++        fprintf(stderr, "carplay-launcher: local framebuffer unavailable\n");
++        demo_launcher_close();
++        return 1;
++    }
++#ifdef CARPLAY_AIC_MPP
++    rtcp_media_backend_t media = { 0 };
++    client.payload = malloc(DEMO_VIDEO_MAX);
++    client.decoder = client.payload && demo_video_open(&options, &media) == RTCP_OK;
++    if (!client.decoder)
++    {
++        fprintf(stderr, "carplay-launcher: hardware video unavailable\n");
++        demo_video_close();
++    }
++    demo_launcher_attach_media(&media);
++#endif
++    uint64_t retry_at = 0, status_at = 0;
++    bool previously_visible = false;
++    while (!stopping)
++    {
++        uint64_t now = rtcp_os_linux.now_ms();
++        if (client.control < 0 && now >= retry_at)
++        {
++            retry_at = now + 250;
++            client.control = demo_socket_connect(options.directory, DEMO_CONTROL_SOCKET, SOCK_SEQPACKET);
++            if (command(&client, "UI 1") == RTCP_OK)
++            {
++                status_at = 0;
++                demo_launcher_sync_audio();
++            }
++            else
++                close_control(&client);
++        }
++        if (client.control >= 0 && (!sync_display(&client, &options) || (now >= status_at && !read_status(&client, &options))))
++            close_control(&client);
++        if (now >= status_at)
++            status_at = now + 40;
++        bool visible = false;
++#ifdef CARPLAY_AIC_MPP
++        if (client.control >= 0 && (client.status.flags & DEMO_VIDEO) && client.status.width == client.width &&
++            client.status.height == client.height && client.status.fps == client.fps)
++            pump_video(&client, options.directory);
++        else
++            close_video(&client);
++        visible = demo_video_visible() && (client.status.flags & DEMO_INPUT);
++#endif
++        if (visible && !previously_visible)
++            demo_boot_mark(client.status.flags & DEMO_WIRED ? "wired-video" : options.wireless ? "wireless-video" : "lan-video");
++        previously_visible = visible;
++        present(&client, &commands, visible);
++        if (client.control < 0)
++            close_control(&client);
++        rtcp_os_linux.sleep_ms(5);
++    }
++    close_control(&client);
++    demo_launcher_close();
++#ifdef CARPLAY_AIC_MPP
++    close_video(&client);
++    if (client.decoder)
++        demo_video_close();
++    free(client.payload);
++#endif
++    return 0;
++}
+diff --git a/platform/linux/service_ipc.c b/platform/linux/service_ipc.c
+new file mode 100644
+index 0000000..1fadb0c
+--- /dev/null
++++ b/platform/linux/service_ipc.c
+@@ -0,0 +1,477 @@
++#define _GNU_SOURCE
++#include "service_ipc.h"
++
++#include <errno.h>
++#include <inttypes.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++static int listen_socket(const char *directory, const char *name, int type, bool *bound)
++{
++    struct sockaddr_un address;
++    struct stat properties;
++    if (!demo_socket_address(&address, directory, name))
++        return -1;
++    if (lstat(address.sun_path, &properties) == 0)
++    {
++        if (!S_ISSOCK(properties.st_mode) || properties.st_uid != geteuid())
++        {
++            errno = EEXIST;
++            return -1;
++        }
++        if (unlink(address.sun_path) < 0)
++            return -1;
++    }
++    else if (errno != ENOENT)
++        return -1;
++    int fd = socket(AF_UNIX, type | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
++    if (fd < 0)
++        return -1;
++    *bound = bind(fd, (struct sockaddr *)&address, sizeof(address)) == 0;
++    if (*bound && listen(fd, DEMO_SERVICE_CLIENTS) == 0)
++        return fd;
++    int error = errno;
++    close(fd);
++    errno = error;
++    return -1;
++}
++
++int demo_ipc_open(demo_service_ipc_t *ipc, const char *directory)
++{
++    *ipc = (demo_service_ipc_t){ .control = -1, .video = -1, .viewer = -1, .ui = -1, .touch = -1 };
++    for (size_t index = 0; index < DEMO_SERVICE_CLIENTS; ++index)
++        ipc->clients[index].fd = -1;
++    ipc->control = listen_socket(directory, DEMO_CONTROL_SOCKET, SOCK_SEQPACKET, &ipc->control_bound);
++    if (ipc->control >= 0)
++        ipc->video = listen_socket(directory, DEMO_VIDEO_SOCKET, SOCK_STREAM, &ipc->video_bound);
++    if (ipc->video >= 0)
++        return RTCP_OK;
++    int error = errno;
++    demo_ipc_close(ipc, directory);
++    fprintf(stderr, "carplay: bind IPC sockets: %s\n", strerror(error));
++    return RTCP_EIO;
++}
++
++static void drop_viewer(demo_service_ipc_t *ipc)
++{
++    if (ipc->viewer >= 0)
++        close(ipc->viewer);
++    ipc->viewer = -1;
++    ipc->first = ipc->count = 0;
++    ipc->need_keyframe = false;
++    ipc->awaiting_idr = true;
++}
++
++void demo_ipc_reset_video(demo_service_ipc_t *ipc)
++{
++    ipc->configuration_size = 0;
++    ipc->awaiting_idr = true;
++}
++
++static void release_touch(demo_service_ipc_t *ipc)
++{
++    if (ipc->touch >= 0 && ipc->receiver)
++        rtcp_receiver_send_touch(ipc->receiver, (const rtcp_touch_contact_t[RTCP_TOUCH_CONTACTS]){ 0 });
++    ipc->touch = -1;
++}
++
++static void drop_client(demo_service_ipc_t *ipc, demo_control_client_t *client)
++{
++    if (ipc->touch == client->fd)
++        release_touch(ipc);
++    if (ipc->ui == client->fd)
++    {
++        ipc->ui = -1;
++#ifdef CARPLAY_BLUEZ
++        demo_wireless_set_pairing_client(false);
++#endif
++    }
++    close(client->fd);
++    *client = (demo_control_client_t){ .fd = -1 };
++}
++
++void demo_ipc_close(demo_service_ipc_t *ipc, const char *directory)
++{
++    for (size_t index = 0; index < DEMO_SERVICE_CLIENTS; ++index)
++        if (ipc->clients[index].fd >= 0)
++            drop_client(ipc, &ipc->clients[index]);
++    drop_viewer(ipc);
++    for (size_t index = 0; index < DEMO_VIDEO_QUEUE; ++index)
++        free(ipc->packets[index].data);
++    if (ipc->control >= 0)
++        close(ipc->control);
++    if (ipc->video >= 0)
++        close(ipc->video);
++    struct sockaddr_un address;
++    if (ipc->control_bound && demo_socket_address(&address, directory, DEMO_CONTROL_SOCKET))
++        unlink(address.sun_path);
++    if (ipc->video_bound && demo_socket_address(&address, directory, DEMO_VIDEO_SOCKET))
++        unlink(address.sun_path);
++}
++
++static void append_field(char **output, const char *field)
++{
++    *(*output)++ = '\n';
++    while (*field)
++    {
++        unsigned char value = (unsigned char)*field++;
++        *(*output)++ = value < 32 || value == 127 ? ' ' : (char)value;
++    }
++}
++
++void demo_ipc_publish(demo_service_ipc_t *ipc, const demo_service_status_t *status)
++{
++    char message[DEMO_CONTROL_MAX];
++    int size = snprintf(message, sizeof(message), "STATE 1 %u %u %u %" PRIu64 " %" PRIu64 " %" PRIu64
++                        " %d %u %u %u %u %u %u %u", status->flags, status->owner, status->stream,
++                        status->session, status->host_ui, status->pairing, status->passkey,
++                        status->width, status->height, status->fps, status->battery, status->charging,
++                        status->signal, status->call);
++    char *output = message + size;
++    append_field(&output, status->title);
++    append_field(&output, status->artist);
++    append_field(&output, status->carrier);
++    append_field(&output, status->road);
++    append_field(&output, status->destination);
++    append_field(&output, status->distance);
++    *output = '\0';
++    ipc->status = *status;
++    if (!strcmp(ipc->snapshot, message))
++        return;
++    strcpy(ipc->snapshot, message);
++    for (size_t index = 0; index < DEMO_SERVICE_CLIENTS; ++index)
++        ipc->clients[index].status_pending |= ipc->clients[index].watching;
++}
++
++bool demo_ipc_host_ui(void *context)
++{
++    demo_service_ipc_t *ipc = context;
++    if (ipc->ui < 0)
++        return false;
++    ++ipc->status.host_ui;
++    return true;
++}
++
++static bool parse_value(const char *token, uint64_t *value)
++{
++    if (!*token || strspn(token, "0123456789") != strlen(token))
++        return false;
++    errno = 0;
++    *value = strtoull(token, NULL, 10);
++    return errno == 0;
++}
++
++static int touch(demo_service_ipc_t *ipc, int fd, unsigned limit, const uint64_t *args)
++{
++    if (!ipc->receiver || args[0] != ipc->status.session || !(ipc->status.flags & DEMO_INPUT))
++        return RTCP_ESTATE;
++    if ((ipc->ui >= 0 && ipc->ui != fd) || (ipc->touch >= 0 && ipc->touch != fd))
++        return RTCP_ESTATE;
++    rtcp_touch_contact_t contacts[RTCP_TOUCH_CONTACTS];
++    bool active = false;
++    for (size_t index = 0; index < RTCP_TOUCH_CONTACTS; ++index)
++    {
++        const uint64_t *values = args + 1 + 3 * index;
++        if (values[0] >= ipc->status.width || values[1] >= ipc->status.height || values[2] > 1 ||
++            (values[2] && index >= limit))
++            return RTCP_EINVAL;
++        contacts[index] = (rtcp_touch_contact_t){ .x = (uint16_t)values[0], .y = (uint16_t)values[1], .down = values[2] != 0 };
++        active |= contacts[index].down;
++    }
++    if (!rtcp_receiver_send_touch(ipc->receiver, contacts))
++        return RTCP_EIO;
++    ipc->touch = active ? fd : -1;
++    return RTCP_OK;
++}
++
++static int execute(demo_service_ipc_t *ipc, demo_options_t *options, int fd, char *message)
++{
++    char *verb = strsep(&message, " ");
++    uint64_t args[7];
++    size_t count = 0;
++    while (message)
++    {
++        if (count == sizeof(args) / sizeof(args[0]) || !parse_value(strsep(&message, " "), &args[count]))
++            return RTCP_EINVAL;
++        ++count;
++    }
++    if (!strcmp(verb, "UI") && count == 1 && args[0] <= 1)
++    {
++        if (ipc->ui >= 0 && ipc->ui != fd)
++            return RTCP_ESTATE;
++        if (ipc->touch != fd)
++            release_touch(ipc);
++        ipc->ui = args[0] ? fd : -1;
++        if (ipc->ui < 0)
++            release_touch(ipc);
++#ifdef CARPLAY_BLUEZ
++        demo_wireless_set_pairing_client(ipc->ui >= 0);
++#endif
++        return RTCP_OK;
++    }
++    if (!strcmp(verb, "DISPLAY") && count == 4 && args[0] && args[1] && args[0] <= UINT16_MAX &&
++        args[1] <= UINT16_MAX && (args[2] == 30 || args[2] == 60) && args[3] <= RTCP_TOUCH_CONTACTS)
++    {
++        if (ipc->ui >= 0 && ipc->ui != fd)
++            return RTCP_ESTATE;
++        if (options->width != args[0] || options->height != args[1] || options->fps != args[2] ||
++            options->touch_limit != args[3])
++            release_touch(ipc);
++        options->width = (uint16_t)args[0];
++        options->height = (uint16_t)args[1];
++        options->fps = (uint8_t)args[2];
++        options->touch_limit = (uint8_t)args[3];
++        return RTCP_OK;
++    }
++    if (!strcmp(verb, "TOUCH") && count == 1 + 3 * RTCP_TOUCH_CONTACTS)
++        return touch(ipc, fd, options->touch_limit, args);
++    if (!strcmp(verb, "PROJECTION") && count == 2 && args[1] <= 1)
++        return ipc->receiver && args[0] == ipc->status.session ?
++               rtcp_receiver_set_projection_enabled(ipc->receiver, args[1] != 0) : RTCP_ESTATE;
++    if (!strcmp(verb, "APPEARANCE") && count == 4 && args[1] <= RTCP_APPEARANCE_DARK && args[2] <= 1 && args[3] <= 1)
++        return ipc->receiver && args[0] == ipc->status.session ?
++               rtcp_receiver_set_appearance(ipc->receiver, (rtcp_appearance_setting_t)args[1], args[2] != 0, args[3] != 0) : RTCP_ESTATE;
++    if (!strcmp(verb, "KEYFRAME") && count == 1)
++        return ipc->receiver && args[0] == ipc->status.session && rtcp_receiver_request_screen_keyframe(ipc->receiver) ?
++               RTCP_OK : RTCP_ESTATE;
++    if (!strcmp(verb, "PAIR") && count == 0)
++    {
++#ifdef CARPLAY_BLUEZ
++        if (options->wireless && ipc->ui == fd)
++        {
++            demo_wireless_discoverable();
++            return RTCP_OK;
++        }
++#endif
++        return RTCP_ESTATE;
++    }
++    if (!strcmp(verb, "CONFIRM") && count == 2 && args[1] <= 1)
++    {
++#ifdef CARPLAY_BLUEZ
++        if (options->wireless && ipc->ui == fd && args[0] && args[0] == demo_wireless_pairing_id())
++        {
++            demo_wireless_confirm(args[1] != 0);
++            return RTCP_OK;
++        }
++#endif
++        return RTCP_ESTATE;
++    }
++    if (!strcmp(verb, "VOLUME") && count == 1 && args[0] <= 100)
++    {
++#ifdef CARPLAY_ALSA
++        if (options->playback && !options->headless)
++        {
++            demo_audio_set_local_volume((unsigned)args[0]);
++            return RTCP_OK;
++        }
++#endif
++        return RTCP_ENOTSUP;
++    }
++    if (!strcmp(verb, "MUTE") && count == 1 && args[0] <= 1)
++    {
++#ifdef CARPLAY_ALSA
++        if (options->capture && !options->headless)
++        {
++            demo_audio_set_mic_muted(args[0] != 0);
++            return RTCP_OK;
++        }
++#endif
++        return RTCP_ENOTSUP;
++    }
++    return RTCP_EINVAL;
++}
++
++static bool send_control(int fd, const char *reply)
++{
++    size_t length = strlen(reply);
++    return send(fd, reply, length, MSG_NOSIGNAL) == (ssize_t)length;
++}
++
++static void control_step(demo_service_ipc_t *ipc, demo_options_t *options, demo_control_client_t *client)
++{
++    if (client->fd < 0)
++        return;
++    char message[256];
++    ssize_t size = recv(client->fd, message, sizeof(message) - 1, MSG_TRUNC);
++    if (size > 0 && size < (ssize_t)sizeof(message) && !memchr(message, '\0', (size_t)size))
++    {
++        message[size] = '\0';
++        if (!strcmp(message, "STATUS"))
++        {
++            if (!send_control(client->fd, ipc->snapshot))
++                drop_client(ipc, client);
++            return;
++        }
++        char reply[32];
++        int result;
++        if (!strcmp(message, "WATCH") || !strcmp(message, "UNWATCH"))
++        {
++            client->watching = message[0] == 'W';
++            client->status_pending = client->watching;
++            result = RTCP_OK;
++        }
++        else
++            result = execute(ipc, options, client->fd, message);
++        snprintf(reply, sizeof(reply), "%s %d", result == RTCP_OK ? "OK" : "ERR", result);
++        if (!send_control(client->fd, reply))
++            drop_client(ipc, client);
++        return;
++    }
++    if (size >= 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR))
++    {
++        drop_client(ipc, client);
++        return;
++    }
++    if (client->status_pending)
++    {
++        if (send_control(client->fd, ipc->snapshot))
++            client->status_pending = false;
++        else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
++            drop_client(ipc, client);
++    }
++}
++
++static int accept_client(int socket)
++{
++    int fd = accept4(socket, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
++    if (fd < 0)
++        return -1;
++    struct ucred credentials;
++    socklen_t size = sizeof(credentials);
++    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &credentials, &size) == 0 && credentials.uid == geteuid())
++        return fd;
++    close(fd);
++    return -1;
++}
++
++static void video_step(demo_service_ipc_t *ipc)
++{
++    if (ipc->viewer >= 0)
++    {
++        char unexpected;
++        if (recv(ipc->viewer, &unexpected, 1, MSG_PEEK) >= 0 || (errno != EAGAIN && errno != EINTR))
++            drop_viewer(ipc);
++    }
++    if (ipc->viewer < 0)
++    {
++        ipc->viewer = accept_client(ipc->video);
++        ipc->need_keyframe = ipc->viewer >= 0;
++    }
++    while (ipc->count)
++    {
++        demo_video_packet_t *packet = &ipc->packets[ipc->first];
++        ssize_t size = send(ipc->viewer, packet->data + packet->offset, packet->size - packet->offset, MSG_NOSIGNAL);
++        if (size < 0)
++        {
++            if (errno != EAGAIN && errno != EINTR)
++                drop_viewer(ipc);
++            break;
++        }
++        packet->offset += (size_t)size;
++        if (packet->offset < packet->size)
++            break;
++        ipc->first = (ipc->first + 1) % DEMO_VIDEO_QUEUE;
++        --ipc->count;
++    }
++    if (ipc->need_keyframe && ipc->receiver && rtcp_receiver_request_screen_keyframe(ipc->receiver))
++        ipc->need_keyframe = false;
++}
++
++void demo_ipc_step(demo_service_ipc_t *ipc, demo_options_t *options, rtcp_receiver_t *receiver)
++{
++    if (ipc->receiver != receiver)
++        ipc->touch = -1;
++    ipc->receiver = receiver;
++    for (size_t index = 0; index < DEMO_SERVICE_CLIENTS; ++index)
++    {
++        demo_control_client_t *client = &ipc->clients[index];
++        if (client->fd < 0)
++            client->fd = accept_client(ipc->control);
++        control_step(ipc, options, client);
++    }
++    video_step(ipc);
++}
++
++static bool queue_video(demo_service_ipc_t *ipc, const demo_video_header_t *header, const uint8_t *bytes)
++{
++    if (ipc->count == DEMO_VIDEO_QUEUE)
++        return false;
++    unsigned index = (ipc->first + ipc->count) % DEMO_VIDEO_QUEUE;
++    demo_video_packet_t *packet = &ipc->packets[index];
++    size_t size = DEMO_VIDEO_HEADER + header->size;
++    if (size > packet->capacity)
++    {
++        uint8_t *data = realloc(packet->data, size);
++        if (!data)
++            return false;
++        packet->data = data;
++        packet->capacity = size;
++    }
++    packet->size = size;
++    packet->offset = 0;
++    demo_video_encode_header(packet->data, header);
++    memcpy(packet->data + DEMO_VIDEO_HEADER, bytes, header->size);
++    ++ipc->count;
++    return true;
++}
++
++static bool contains_idr(const uint8_t *bytes, size_t size)
++{
++    size_t zeros = 0;
++    for (size_t index = 0; index + 1 < size; ++index)
++    {
++        if (bytes[index] == 1 && zeros >= 2 && (bytes[index + 1] & 31) == 5)
++            return true;
++        zeros = bytes[index] == 0 ? zeros + 1 : 0;
++    }
++    return false;
++}
++
++int demo_ipc_video(rtcp_video_message_type_t type, uint8_t *bytes, size_t size, size_t prefix,
++                   uint64_t sender_ns, uint64_t arrival_us, void *context)
++{
++    (void)prefix;
++    demo_service_ipc_t *ipc = context;
++    if (!size || size > DEMO_VIDEO_MAX)
++    {
++        if (ipc->viewer >= 0)
++            drop_viewer(ipc);
++        return RTCP_OK;
++    }
++    demo_video_header_t header = { .configuration = type == RTCP_VIDEO_CONFIG_H264,
++        .size = (uint32_t)size, .session = ipc->status.session,
++        .stream = rtcp_receiver_get_projection_stream_generation(ipc->receiver),
++        .sender_ns = sender_ns, .arrival_us = arrival_us };
++    if (header.configuration)
++    {
++        demo_ipc_reset_video(ipc);
++        if (size <= sizeof(ipc->configuration))
++        {
++            memcpy(ipc->configuration, bytes, size);
++            ipc->configuration_size = size;
++            ipc->configuration_header = header;
++        }
++        return RTCP_OK;
++    }
++    if (ipc->viewer < 0 || !ipc->configuration_size || header.session != ipc->configuration_header.session ||
++        header.stream != ipc->configuration_header.stream)
++        return RTCP_OK;
++    if (ipc->awaiting_idr)
++    {
++        if (!contains_idr(bytes, size))
++            return RTCP_OK;
++        if (!queue_video(ipc, &ipc->configuration_header, ipc->configuration))
++        {
++            drop_viewer(ipc);
++            return RTCP_OK;
++        }
++        ipc->awaiting_idr = false;
++    }
++    if (!queue_video(ipc, &header, bytes))
++        drop_viewer(ipc);
++    return RTCP_OK;
++}
+diff --git a/platform/linux/service_ipc.h b/platform/linux/service_ipc.h
+new file mode 100644
+index 0000000..44c04f4
+--- /dev/null
++++ b/platform/linux/service_ipc.h
+@@ -0,0 +1,97 @@
++#ifndef CARPLAY_SERVICE_IPC_H
++#define CARPLAY_SERVICE_IPC_H
++
++#include "linux_demo.h"
++#include <sys/un.h>
++
++enum
++{
++    DEMO_CONTROL_MAX = 2048,
++    DEMO_VIDEO_MAX = 1024 * 1024,
++    DEMO_VIDEO_HEADER = 40,
++    DEMO_SERVICE_CLIENTS = 8,
++    DEMO_VIDEO_QUEUE = 3,
++};
++
++#define DEMO_CONTROL_SOCKET "control.sock"
++#define DEMO_VIDEO_SOCKET "video.sock"
++
++enum
++{
++    DEMO_RUNNING = 1 << 0,
++    DEMO_TRANSPORT = 1 << 1,
++    DEMO_AUTHENTICATED = 1 << 2,
++    DEMO_SESSION = 1 << 3,
++    DEMO_VIDEO = 1 << 4,
++    DEMO_AUDIO = 1 << 5,
++    DEMO_INPUT = 1 << 6,
++    DEMO_WIRED = 1 << 7,
++    DEMO_WIRELESS = 1 << 8,
++    DEMO_PLAYING = 1 << 9,
++    DEMO_BATTERY = 1 << 10,
++    DEMO_CHARGING = 1 << 11,
++    DEMO_SIGNAL = 1 << 12,
++    DEMO_CALL = 1 << 13,
++    DEMO_AIRPLANE = 1 << 14,
++};
++
++typedef struct
++{
++    unsigned flags, owner, stream, width, height, fps;
++    uint64_t session, host_ui, pairing;
++    int passkey;
++    unsigned battery, charging, signal, call;
++    char title[129], artist[129], carrier[65], road[129], destination[129], distance[65];
++} demo_service_status_t;
++
++typedef struct
++{
++    uint64_t session, sender_ns, arrival_us;
++    uint32_t stream, size;
++    bool configuration;
++} demo_video_header_t;
++
++typedef struct
++{
++    int fd;
++    bool watching, status_pending;
++} demo_control_client_t;
++
++typedef struct
++{
++    uint8_t *data;
++    size_t size, offset, capacity;
++} demo_video_packet_t;
++
++typedef struct
++{
++    int control, video, viewer, ui, touch;
++    demo_control_client_t clients[DEMO_SERVICE_CLIENTS];
++    demo_service_status_t status;
++    char snapshot[DEMO_CONTROL_MAX];
++    uint8_t configuration[16384];
++    size_t configuration_size;
++    demo_video_header_t configuration_header;
++    demo_video_packet_t packets[DEMO_VIDEO_QUEUE];
++    unsigned first, count;
++    bool awaiting_idr, need_keyframe;
++    bool control_bound, video_bound;
++    rtcp_receiver_t *receiver;
++} demo_service_ipc_t;
++
++bool demo_socket_address(struct sockaddr_un *address, const char *directory, const char *name);
++int demo_socket_connect(const char *directory, const char *name, int type);
++bool demo_status_decode(char *message, demo_service_status_t *status);
++void demo_video_encode_header(uint8_t *bytes, const demo_video_header_t *header);
++bool demo_video_decode_header(const uint8_t *bytes, demo_video_header_t *header);
++
++int demo_ipc_open(demo_service_ipc_t *ipc, const char *directory);
++void demo_ipc_close(demo_service_ipc_t *ipc, const char *directory);
++void demo_ipc_step(demo_service_ipc_t *ipc, demo_options_t *options, rtcp_receiver_t *receiver);
++void demo_ipc_publish(demo_service_ipc_t *ipc, const demo_service_status_t *status);
++void demo_ipc_reset_video(demo_service_ipc_t *ipc);
++bool demo_ipc_host_ui(void *context);
++int demo_ipc_video(rtcp_video_message_type_t type, uint8_t *bytes, size_t size, size_t prefix,
++                   uint64_t sender_ns, uint64_t arrival_us, void *context);
++
++#endif
+diff --git a/platform/linux/service_wire.c b/platform/linux/service_wire.c
+new file mode 100644
+index 0000000..c281e89
+--- /dev/null
++++ b/platform/linux/service_wire.c
+@@ -0,0 +1,104 @@
++#define _GNU_SOURCE
++#include "service_ipc.h"
++
++#include <errno.h>
++#include <inttypes.h>
++#include <stdio.h>
++#include <string.h>
++#include <sys/socket.h>
++#include <sys/un.h>
++#include <unistd.h>
++
++bool demo_socket_address(struct sockaddr_un *address, const char *directory, const char *name)
++{
++    *address = (struct sockaddr_un){ .sun_family = AF_UNIX };
++    int size = snprintf(address->sun_path, sizeof(address->sun_path), "%s/%s", directory, name);
++    if (directory[0] == '/' && size > 0 && (size_t)size < sizeof(address->sun_path))
++        return true;
++    errno = directory[0] == '/' ? ENAMETOOLONG : EINVAL;
++    return false;
++}
++
++int demo_socket_connect(const char *directory, const char *name, int type)
++{
++    struct sockaddr_un address;
++    if (!demo_socket_address(&address, directory, name))
++        return -1;
++    int fd = socket(AF_UNIX, type | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
++    if (fd < 0 || connect(fd, (struct sockaddr *)&address, sizeof(address)) == 0)
++        return fd;
++    int error = errno;
++    close(fd);
++    errno = error;
++    return -1;
++}
++
++bool demo_status_decode(char *message, demo_service_status_t *status)
++{
++    int end = 0;
++    unsigned version;
++    demo_service_status_t decoded = { 0 };
++    if (sscanf(message, "STATE %u %u %u %u %" SCNu64 " %" SCNu64 " %" SCNu64
++               " %d %u %u %u %u %u %u %u%n", &version, &decoded.flags, &decoded.owner,
++               &decoded.stream, &decoded.session, &decoded.host_ui, &decoded.pairing,
++               &decoded.passkey, &decoded.width, &decoded.height, &decoded.fps,
++               &decoded.battery, &decoded.charging, &decoded.signal, &decoded.call, &end) != 15 ||
++        version != 1 || message[end] != '\n')
++        return false;
++    char *fields = message + end + 1;
++    char *destinations[] = { decoded.title, decoded.artist, decoded.carrier, decoded.road,
++                             decoded.destination, decoded.distance };
++    size_t capacities[] = { sizeof(decoded.title), sizeof(decoded.artist), sizeof(decoded.carrier),
++                            sizeof(decoded.road), sizeof(decoded.destination), sizeof(decoded.distance) };
++    for (size_t index = 0; index < sizeof(destinations) / sizeof(destinations[0]); ++index)
++    {
++        char *field = strsep(&fields, "\n");
++        if (!field || strlen(field) >= capacities[index])
++            return false;
++        strcpy(destinations[index], field);
++    }
++    if (fields)
++        return false;
++    *status = decoded;
++    return true;
++}
++
++static uint64_t read_number(const uint8_t *bytes, size_t width)
++{
++    uint64_t value = 0;
++    for (size_t index = 0; index < width; ++index)
++        value = (value << 8) | bytes[index];
++    return value;
++}
++
++static void write_number(uint8_t *bytes, size_t width, uint64_t value)
++{
++    while (width)
++    {
++        bytes[--width] = (uint8_t)value;
++        value >>= 8;
++    }
++}
++
++void demo_video_encode_header(uint8_t *bytes, const demo_video_header_t *header)
++{
++    memcpy(bytes, "CPV1", 4);
++    write_number(bytes + 4, 4, header->configuration ? 1 : 2);
++    write_number(bytes + 8, 4, header->size);
++    write_number(bytes + 12, 4, header->stream);
++    write_number(bytes + 16, 8, header->session);
++    write_number(bytes + 24, 8, header->sender_ns);
++    write_number(bytes + 32, 8, header->arrival_us);
++}
++
++bool demo_video_decode_header(const uint8_t *bytes, demo_video_header_t *header)
++{
++    uint64_t type = read_number(bytes + 4, 4);
++    uint64_t size = read_number(bytes + 8, 4);
++    if (memcmp(bytes, "CPV1", 4) || (type != 1 && type != 2) || !size || size > DEMO_VIDEO_MAX)
++        return false;
++    *header = (demo_video_header_t){ .configuration = type == 1, .size = (uint32_t)size,
++        .stream = (uint32_t)read_number(bytes + 12, 4), .session = read_number(bytes + 16, 8),
++        .sender_ns = read_number(bytes + 24, 8), .arrival_us = read_number(bytes + 32, 8) };
++    return true;
++}
+diff --git a/platform/linux/session_metadata.c b/platform/linux/session_metadata.c
+new file mode 100644
+index 0000000..6d58ab7
+--- /dev/null
++++ b/platform/linux/session_metadata.c
+@@ -0,0 +1,89 @@
++#include "linux_demo.h"
++
++#include <pthread.h>
++#include <stdio.h>
++
++static pthread_mutex_t metadata_lock = PTHREAD_MUTEX_INITIALIZER;
++static carplay_phone_track_t current_track;
++static demo_phone_status_t current_phone;
++static demo_route_t current_route;
++
++void demo_track_update(const rtcp_now_playing_details_t *update, void *context)
++{
++    (void)context;
++    pthread_mutex_lock(&metadata_lock);
++    carplay_phone_track_update(&current_track, update, false);
++    pthread_mutex_unlock(&metadata_lock);
++}
++
++void demo_phone_update(const rtcp_phone_status_t *update, void *context)
++{
++    (void)context;
++    pthread_mutex_lock(&metadata_lock);
++    switch (update->kind)
++    {
++    case RTCP_PHONE_STATUS_INVALIDATED:
++        current_phone = (demo_phone_status_t){ 0 };
++        break;
++    case RTCP_PHONE_STATUS_POWER:
++        if (update->data.power.has_battery_level)
++        {
++            current_phone.battery = update->data.power.battery_level;
++            current_phone.has_battery = current_phone.battery <= 100;
++        }
++        if (update->data.power.has_charging_state)
++        {
++            current_phone.has_charging = true;
++            current_phone.charging = update->data.power.charging_state;
++        }
++        break;
++    case RTCP_PHONE_STATUS_CELLULAR:
++        if (update->data.cellular.carrier)
++            snprintf(current_phone.carrier, sizeof(current_phone.carrier), "%s", update->data.cellular.carrier);
++        if (update->data.cellular.signal_strength)
++        {
++            current_phone.has_signal = update->data.cellular.signal_strength_count > 0;
++            if (current_phone.has_signal)
++                current_phone.signal = update->data.cellular.signal_strength[0];
++        }
++        if (update->data.cellular.has_airplane_mode)
++            current_phone.airplane = update->data.cellular.airplane_mode;
++        break;
++    case RTCP_PHONE_STATUS_CALL:
++        if (update->data.call.has_status)
++        {
++            current_phone.has_call = true;
++            current_phone.call = update->data.call.status;
++        }
++        break;
++    }
++    pthread_mutex_unlock(&metadata_lock);
++}
++
++void demo_route_update(const rtcp_route_details_t *update, void *context)
++{
++    (void)context;
++    pthread_mutex_lock(&metadata_lock);
++    if (update->invalidated)
++        current_route = (demo_route_t){ 0 };
++    else
++    {
++        const rtcp_route_guidance_t *route = &update->guidance;
++        if (route->road)
++            snprintf(current_route.road, sizeof(current_route.road), "%s", route->road);
++        if (route->destination)
++            snprintf(current_route.destination, sizeof(current_route.destination), "%s", route->destination);
++        if (route->distance_to_maneuver)
++            snprintf(current_route.distance, sizeof(current_route.distance), "%s", route->distance_to_maneuver);
++    }
++    pthread_mutex_unlock(&metadata_lock);
++}
++
++void demo_phone_snapshot(carplay_phone_track_t *track, demo_phone_status_t *phone, demo_route_t *route)
++{
++    pthread_mutex_lock(&metadata_lock);
++    *track = current_track;
++    *phone = current_phone;
++    *route = current_route;
++    pthread_mutex_unlock(&metadata_lock);
++}
+diff --git a/tests/test_carplay_service.py b/tests/test_carplay_service.py
+new file mode 100644
+index 0000000..ff86e16
+--- /dev/null
++++ b/tests/test_carplay_service.py
+@@ -0,0 +1,76 @@
++import pathlib
++import socket
++import subprocess
++import sys
++import tempfile
++import time
++
++
++def open_control(path, process):
++    with_timeout = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
++    with_timeout.settimeout(2)
++    for _ in range(200):
++        assert process.poll() is None
++        try:
++            with_timeout.connect(str(path))
++            return with_timeout
++        except (FileNotFoundError, ConnectionRefusedError):
++            time.sleep(0.01)
++    with_timeout.close()
++    raise AssertionError('service control socket did not start')
++
++
++def request(client, command):
++    client.sendall(command.encode())
++    return client.recv(2048).decode()
++
++
++def state(message):
++    fields = message.splitlines()[0].split()
++    assert fields[:2] == ['STATE', '1']
++    assert len(fields) == 16
++    return tuple(map(int, fields[2:]))
++
++
++with tempfile.TemporaryDirectory(prefix='carplay-ipc-') as directory:
++    path = pathlib.Path(directory)
++    app = [sys.argv[1], '--headless', '--lan', 'lo', '--state-dir', directory]
++    with (path / 'log').open('w+') as log, subprocess.Popen(app, stderr=log) as process:
++        try:
++            control_path = path / 'control.sock'
++            with open_control(control_path, process) as observer:
++                assert request(observer, 'WATCH') == 'OK 0'
++                snapshot = state(observer.recv(2048).decode())
++                while not snapshot[0] & 1:
++                    snapshot = state(observer.recv(2048).decode())
++                assert snapshot[7:10] == (1024, 600, 30)
++                assert request(observer, 'UI 1') == 'OK 0'
++                with open_control(control_path, process) as client:
++                    assert request(client, 'UI 1').startswith('ERR ')
++                    assert request(client, 'DISPLAY 800 480 60 1').startswith('ERR ')
++                    assert request(client, 'STATUS').startswith('STATE 1 ')
++
++                assert request(observer, 'DISPLAY 800 480 60 1') == 'OK 0'
++                updated = state(observer.recv(2048).decode())
++                assert updated[7:10] == (800, 480, 60)
++                assert updated[3] != snapshot[3]
++
++            with open_control(control_path, process) as replacement:
++                assert request(replacement, 'UI 1') == 'OK 0'
++                assert request(replacement, 'DISPLAY 800 480 60 1') == 'OK 0'
++                assert state(request(replacement, 'STATUS'))[3] == updated[3]
++                assert request(replacement, 'TOUCH 0 1 1 1 0 0 0').startswith('ERR ')
++                assert request(replacement, 'DISPLAY 18446744073709551616 480 60 1').startswith('ERR ')
++
++            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as video:
++                video.connect(str(path / 'video.sock'))
++            assert subprocess.run(app, timeout=3, stderr=subprocess.DEVNULL).returncode == 1
++        except BaseException:
++            log.seek(0)
++            print(log.read(), file=sys.stderr)
++            raise
++        finally:
++            process.terminate()
++            assert process.wait(timeout=4) == 0
++    assert not (path / 'control.sock').exists()
++    assert not (path / 'video.sock').exists()
+diff --git a/tests/test_carplay_video_ipc.c b/tests/test_carplay_video_ipc.c
+new file mode 100644
+index 0000000..7e4a21c
+--- /dev/null
++++ b/tests/test_carplay_video_ipc.c
+@@ -0,0 +1,62 @@
++#define _GNU_SOURCE
++#include "service_ipc.h"
++
++#include <assert.h>
++#include <errno.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/socket.h>
++#include <unistd.h>
++
++static void verify_packet(int viewer, bool configuration, const uint8_t *payload, size_t size)
++{
++    uint8_t packet[DEMO_VIDEO_HEADER + 8];
++    assert(size <= 8);
++    assert(recv(viewer, packet, DEMO_VIDEO_HEADER + size, MSG_WAITALL) == (ssize_t)(DEMO_VIDEO_HEADER + size));
++    demo_video_header_t header;
++    assert(demo_video_decode_header(packet, &header));
++    assert(header.configuration == configuration && header.session == 5 && header.stream == 0 && header.size == size);
++    assert(header.sender_ns == 100 && header.arrival_us == 200);
++    assert(memcmp(packet + DEMO_VIDEO_HEADER, payload, size) == 0);
++}
++
++int main(void)
++{
++    char directory[] = "/tmp/carplay-video-XXXXXX";
++    assert(mkdtemp(directory));
++    demo_service_ipc_t ipc;
++    assert(demo_ipc_open(&ipc, directory) == RTCP_OK);
++    demo_ipc_publish(&ipc, &(demo_service_status_t){ .session = 5, .passkey = -1 });
++    demo_options_t options = { 0 };
++    uint8_t config[] = { 0, 0, 0, 1, 0x67 }, idr[] = { 0, 0, 1, 0x65 }, delta[] = { 0, 0, 1, 0x61 };
++    assert(demo_ipc_video(RTCP_VIDEO_CONFIG_H264, config, sizeof(config), 0, 100, 200, &ipc) == RTCP_OK);
++
++    for (unsigned connection = 0; connection < 2; ++connection)
++    {
++        int viewer = demo_socket_connect(directory, DEMO_VIDEO_SOCKET, SOCK_STREAM);
++        assert(viewer >= 0);
++        demo_ipc_step(&ipc, &options, NULL);
++        assert(demo_ipc_video(RTCP_VIDEO_FRAME_H264, delta, sizeof(delta), 0, 100, 200, &ipc) == RTCP_OK);
++        demo_ipc_step(&ipc, &options, NULL);
++        char unexpected;
++        assert(recv(viewer, &unexpected, 1, 0) == -1 && errno == EAGAIN);
++        assert(demo_ipc_video(RTCP_VIDEO_FRAME_H264, idr, sizeof(idr), 0, 100, 200, &ipc) == RTCP_OK);
++        demo_ipc_step(&ipc, &options, NULL);
++        verify_packet(viewer, true, config, sizeof(config));
++        verify_packet(viewer, false, idr, sizeof(idr));
++        close(viewer);
++    }
++
++    int slow_viewer = demo_socket_connect(directory, DEMO_VIDEO_SOCKET, SOCK_STREAM);
++    assert(slow_viewer >= 0);
++    demo_ipc_step(&ipc, &options, NULL);
++    assert(demo_ipc_video(RTCP_VIDEO_FRAME_H264, idr, sizeof(idr), 0, 100, 200, &ipc) == RTCP_OK);
++    for (unsigned index = 0; index < DEMO_VIDEO_QUEUE; ++index)
++        assert(demo_ipc_video(RTCP_VIDEO_FRAME_H264, delta, sizeof(delta), 0, 100, 200, &ipc) == RTCP_OK);
++    char unexpected;
++    assert(recv(slow_viewer, &unexpected, 1, 0) == 0);
++    close(slow_viewer);
++    demo_ipc_close(&ipc, directory);
++    assert(rmdir(directory) == 0);
++    return 0;
++}

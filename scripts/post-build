@@ -44,6 +44,7 @@ else
     radio=aic8800d40
 fi
 printf '%s\n' "$radio" >"$target/usr/share/carplay/radio"
-application=$target/usr/bin/rt-carplay-demo
-"$HOST_DIR/bin/patchelf" --remove-rpath "$application"
-"$HOST_DIR/bin/patchelf" --force-rpath --set-rpath '$ORIGIN/../local/lib' "$application"
+for application in "$target/usr/bin/rt-carplay-demo" "$target/usr/bin/carplay-launcher"; do
+    "$HOST_DIR/bin/patchelf" --remove-rpath "$application"
+    "$HOST_DIR/bin/patchelf" --force-rpath --set-rpath '$ORIGIN/../local/lib' "$application"
+done

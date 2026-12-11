@@ -40,7 +40,7 @@ CARPLAY_RADIO=rtl8733bs ./carplay/build firmware
 
 Luban SDK 的 CI 为四种组合分别上传 `D213ECV-DEMO-V4-0-linux-nand-<模组>-<认证>`。每个产物含镜像、`SHA256SUMS` 和 `firmware-manifest.json`。Manifest 分别记录 SDK、External Tree 和组件版本，以及无线模组、认证配置、配置和补丁哈希、应用和镜像哈希。
 
-D211 固件开机启动本地 Launcher、有线 CarPlay 和 `wlan0` 上的无线 CarPlay。无线服务就绪后自动打开 120 秒的蓝牙配对窗口，之后可在 Phone Hub 或设置页重新打开。首次配对仍需确认配对码。`/etc/carplay/ap-interface` 可指定专用 Wi-Fi 网口，空文件选择仅有线。使用 `/etc/carplay/arguments` 时由该文件提供完整的应用参数。变更后运行 `/etc/init.d/S20carplay restart`。
+D213 固件开机启动 `carplayd`、独立的 `carplay-launcher` 和 `wlan0` 上的无线接入。服务管理有线及无线 CarPlay，Launcher 通过本地接口取状态、投屏和处理触摸。无线服务和配对客户端就绪后自动打开 120 秒的蓝牙配对窗口，之后可在 Phone Hub 或设置页重新打开。首次配对仍需确认配对码。`/etc/carplay/ap-interface` 可指定专用 Wi-Fi 网口，空文件选择仅有线。使用 `/etc/carplay/arguments` 时由该文件提供完整的应用参数。变更后运行 `/etc/init.d/S20carplay restart`。 [启动与依赖架构](ARCHITECTURE.md) · [Linux CarPlay 本地接口](IPC.md)
 
 软件版使用 `/var/lib/carplay-mfi/certificate.p7b`（PKCS#7 DER，最大 1536 字节）和 `/var/lib/carplay-mfi/identity.pk8`（未加密的 P-256 PKCS#8 DER，属主为服务账户，权限 `0600`）。镜像只创建空的私有配置目录。凭据由产品部署过程另行配置，缺失或不匹配时本地 Launcher 仍可运行，CarPlay 等待身份就绪。上板步骤见[认证配置验收](VALIDATION.md#认证配置验收)。
 
@@ -61,7 +61,7 @@ Linux 与 RT-Thread 共用 Phone Hub、手机详情和设置的 LVGL 页面布�
 ## 平台分工
 
 - `rt-carplay` 负责 Receiver、AirPlay、iAP2、USBMUX/Lockdown、协议媒体处理和 POSIX 端口。Linux 的监听套接字在绑定端口前限定到会话对应的网口。
-- `rt-carplay-demo` 负责 Linux 接入、身份存储、MFi、ALSA、MPP、evdev 和 LVGL。主线程独占 Receiver、无线 iAP2 和 UI。USB 工作线程处理 Lockdown 和 USB iAP2，通过端点代次发布可用的 IPv6 链路。USB 可用时优先使用 USB，旧 Receiver 完整退出后才启动新 Receiver。MPP/VSync 和 ALSA 由独立线程处理，使用有界队列。
+- `rt-carplay-demo` 提供 Linux 服务和 Launcher。`carplayd` 的主线程持有 Receiver、BlueZ 和无线 iAP2。USB 工作线程处理 Lockdown 和 USB iAP2，通过端点代次发布可用的 IPv6 链路。USB 可用时优先使用 USB，旧 Receiver 完整退出后才启动新 Receiver。`carplay-launcher` 持有 evdev、LVGL 和 MPP。服务内的 ALSA 和 Launcher 内的 MPP/VSync 各由独立线程处理，跨进程视频使用有界队列。
 - 本仓库保存固定 gitlink、External Tree、设备树补充、启动服务和打包校验。`prepare-component` 从固定提交导出源码。协议和应用变更在各自仓库的 `main` 提交并推送后，再更新本仓库的 gitlink、构建配方和主机测试版本。RT-Thread 参考采用 `/mnt/data/luban-lite-carplay` 的 `afcbfb6d`。
 
 Demo 的 `ui/launcher_layout` 为两端构造同一套 Dashboard、Phone Hub 连接、媒体和导航卡片，复用 LVGL 主题、字体和仪表。布局只依赖 LVGL 与共享 UI 代码。Linux 的 `platform/linux/launcher.c` 和 RT-Thread 的 `ui/lvgl_launcher.c` 在各自的 UI 线程把状态更新到这些控件，并处理平台连接入口、触摸与显示切换。Linux 设置页使用相同的选项卡和列表控件，当前提供本地主题切换。`app/fusion_display` 为媒体线程和 UI 提供有同步保护的投屏区域快照。

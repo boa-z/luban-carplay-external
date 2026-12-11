@@ -39,21 +39,16 @@ jobs:
       - name: Install SDK build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential cmake cpio dosfstools fakeroot file flex gawk libncurses-dev libssl-dev mtools openssl pkg-config python3-dev qemu-user rsync unzip wget xz-utils
+          sudo apt-get install -y bc bison build-essential cmake cpio dosfstools fakeroot file flex gawk jq libncurses-dev libssl-dev mtools openssl pkg-config python3-dev qemu-user rsync unzip wget xz-utils
       - name: Fetch the SDK RISC-V toolchain
         working-directory: sdk
         run: git lfs pull --include=toolchain/riscv64-linux-glibc-x86_64-V2.10.1.tar.gz --exclude= origin
       - name: Build and verify the D213 NAND image
         run: ./external/build firmware
       - name: Package the board application from the verified target rootfs
-        run: |
-          archive="$RUNNER_TEMP/rt-carplay-demo-d213-riscv64.tar.gz"
-          tar -czf "$archive" -C "$CARPLAY_OUTPUT/target" usr/bin/rt-carplay-demo \
-            -C "$CARPLAY_OUTPUT/images" firmware-manifest.json
-          mkdir "$RUNNER_TEMP/receiver-package"
-          tar -xzf "$archive" -C "$RUNNER_TEMP/receiver-package"
-          cd "$RUNNER_TEMP/receiver-package"
-          jq -er '.application_sha256 + "  usr/bin/rt-carplay-demo"' firmware-manifest.json | sha256sum -c -
+        run: bash external/scripts/package-d213-app "$CARPLAY_OUTPUT" "$RUNNER_TEMP"
+      - name: Test packaged carplayd and carplay-launcher on RISC-V C906
+        run: sh external/scripts/test-d213-carplay "$CARPLAY_OUTPUT" "$RUNNER_TEMP/receiver-package"
       - name: Exercise the packaged RISC-V receiver with a synthetic TCP peer
         run: |
           cat > "$RUNNER_TEMP/d213-receiver" <<'EOF'
@@ -64,8 +59,9 @@ jobs:
           chmod +x "$RUNNER_TEMP/d213-receiver"
           args=()
           if [[ ! -e /dev/fb0 ]]; then args+=(--expect-no-framebuffer); fi
-          python3 external/components/rt-carplay-demo/tests/test_androidauto_tcp.py "$RUNNER_TEMP/d213-receiver" /usr/bin/openssl "${args[@]}"
-          python3 external/components/rt-carplay-demo/tests/test_androidauto_tcp.py "$RUNNER_TEMP/d213-receiver" /usr/bin/openssl --test-playback --test-capture --mic-status-first
+          test="$CARPLAY_OUTPUT/build/rt-carplay-demo-custom/source/tests/test_androidauto_tcp.py"
+          python3 "$test" "$RUNNER_TEMP/d213-receiver" /usr/bin/openssl "${args[@]}"
+          python3 "$test" "$RUNNER_TEMP/d213-receiver" /usr/bin/openssl --test-playback --test-capture --mic-status-first
       - name: Verify image checksums and source revisions
         working-directory: sdk/output/d213-ci/images
         run: |

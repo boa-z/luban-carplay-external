@@ -23,6 +23,14 @@ chmod +x "$work/carplayd"
 echo 'Testing carplayd IPC, display negotiation, reconnect and shutdown'
 python3 "$output/build/rt-carplay-demo-custom/source/tests/test_carplay_service.py" "$work/carplayd"
 
+demo="$output/build/rt-carplay-demo-custom"
+for mode in pcm wireless opus aac; do
+    echo "Testing RISC-V playback: $mode"
+    timeout 15s qemu-riscv64 -cpu thead-c906 -L "$CARPLAY_QEMU_SYSROOT" \
+        -E ALSA_CONFIG_PATH="$demo/source/tests/playback.conf" \
+        "$demo/build/test_carplay_playback" "$mode" "$demo/rt-carplay/tests/fixtures/audio/sine-48k.aac"
+done
+
 run_launcher() {
     timeout 15s qemu-riscv64 -cpu thead-c906 -L "$CARPLAY_QEMU_SYSROOT" -E LD_LIBRARY_PATH=/usr/local/lib \
         "$CARPLAY_QEMU_BIN_DIR/carplay-launcher" "$@"

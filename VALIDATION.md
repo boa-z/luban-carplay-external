@@ -1,5 +1,52 @@
 # D213 Linux CarPlay 验证
 
+## 无线音乐卡顿排查
+
+先用同一部手机、同一首已下载的歌做 USB 和 Wi-Fi 对照。拔掉 USB 后确认串口出现 `RTSP ready on wlan0` 和无线会话，再开始记录。启用无线功能时 USB 仍有优先权。蓝牙用于发现和建立连接，音乐从手机经 Wi-Fi 和 AirPlay RTP 进入 `carplayd`，由 ALSA 线程播放。Launcher 不转发音频。
+
+```mermaid
+flowchart LR
+    Phone[iPhone] -->|Wi-Fi RTP| Receiver[carplayd Receiver]
+    Phone -->|USB NCM RTP| Receiver
+    Receiver -->|无线 102 media 或 100 media| Jitter[按 RTP 时间戳排序]
+    Receiver -->|USB 或其他音轨| FIFO[普通队列]
+    Jitter --> Decoder[ALSA 线程解码]
+    FIFO --> Decoder
+    Decoder --> Mixer[48 kHz 混音] --> ALSA[声卡]
+    Receiver -->|视频与状态 IPC| Launcher[carplay-launcher]
+```
+
+### 如何看日志
+
+`S20carplay` 启动 `carplay-supervisor`，服务和界面的标准输出、错误输出都发往 `/dev/console`。在电脑上用 115200 8N1 串口终端开启保存，再重启服务并复现。`dmesg` 用于看内核和驱动。板上另用这些命令在卡顿前后各取一次快照，接口名按实际日志替换。
+
+```sh
+/etc/init.d/S20carplay restart
+ls /run/carplay-boot
+iw dev wlan0 station dump
+ip -s link show dev wlan0
+grep '^Udp:' /proc/net/snmp
+cat /proc/asound/card0/pcm0p/sub0/status
+```
+
+`carplay: audio if=wlan0` 是约一秒内的统计，`carplay: wireless RTP` 是当前活动流的累计值。流开始、异常或计数变化时输出，正常连续播放时可以没有新日志。流关闭或重建后累计值可能下降。记录卡顿时间和前后两组日志。
+
+| 观察结果 | 下一步 |
+| --- | --- |
+| `gap_us` 升高 | 无线媒体两包交到播放器的最大间隔，单位微秒，含主循环调度时间。切歌、暂停也会产生大间隔。连续播放中达到 40000 会触发日志。 |
+| `poll_max_us` 同时刷新高值 | 活动流的最大轮询间隔。检查主线程负载和视频处理，旧峰值不代表本秒再次阻塞。 |
+| `missing`、`reordered` 增加 | 分别表示序号向前跳空和非递增，迟到包可能填回缺口。结合 `late_or_dup`、无线信号、接口丢包和系统 UDP `RcvbufErrors` 增量判断。系统 UDP 计数覆盖全部应用。 |
+| `rx` 增加但 `delivered` 跟不上 | 检查 `auth_fail`、`replay`、`malformed` 和 `sink_rejected`。后者包括队列满和排序窗口外的包。 |
+| `queue_full`、`decode_errors`、`alsa_xruns` 增加 | 分别检查消费速度、解码与混音、ALSA 断流。单次暂停后的欠载需和持续播放中的反复欠载分开看。 |
+
+如需隔离显示负载，确认原来没有 `/etc/carplay/no-launcher` 后，执行 `touch /etc/carplay/no-launcher` 并重启服务。用已配对手机复测，完成后只删除本次创建的标记并重启服务。`--headless` 会关闭 ALSA，不能用于这个对照。不要为了采集日志创建 `/etc/carplay/arguments`，它会覆盖默认启动参数和自动 AP 管理。
+
+### 验证范围
+
+无线音乐每路最多缓存 32 包，首次启动或空队列停顿超过 150 ms 后等待 60 ms，连续播放时每包至少等待 20 ms 供排序。两个等待条件并行生效。USB、导航和通话不经过该队列。窗口外的迟到包无法恢复，真丢包仍需排查链路。
+
+Linux 打包测试和 D213 `scripts/test-d213-carplay` 覆盖 PCM 短写、无线乱序与时间戳回绕、切换 USB、Opus 和真实 AAC-LC 样本阻塞恢复。QEMU C906 使用 ALSA null 和模拟写入，无法验证射频、真实声卡中断或主观听感。板测请分别覆盖连续播放、切歌、导航插播、暂停恢复和 USB 抢占。
+
 ## 支持矩阵
 
 **Android Auto，2026-12-02。** 共享 Linux 应用支持前台选择指定 USB 物理端口的 AOA 模式或本机 TCP 视频模式。独立 Host TLS 对端已覆盖双向认证、服务发现、视频启动、样本交付、ACK 和远端关闭。libusb 测试使用模拟设备，覆盖指定端口、切换时短暂消失、重新枚举、接口占用和超时的部分传输。Android Auto SDK 用 Clang 19 和 External Tree 的 mbedTLS 2.28.10 完成 ASan/UBSan 7/7。原有 CarPlay SDK 回归在隔离网络中通过 76/76。运行 `./build host-test` 与 `./build package-linux` 可分别复测协议和启用 libusb 的打包应用。

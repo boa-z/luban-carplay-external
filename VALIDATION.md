@@ -38,6 +38,13 @@ cat /proc/asound/card0/pcm0p/sub0/status
 | `missing`、`reordered` 增加 | 分别表示序号向前跳空和非递增，迟到包可能填回缺口。结合 `late_or_dup`、无线信号、接口丢包和系统 UDP `RcvbufErrors` 增量判断。系统 UDP 计数覆盖全部应用。 |
 | `rx` 增加但 `delivered` 跟不上 | 检查 `auth_fail`、`replay`、`malformed` 和 `sink_rejected`。后者包括队列满和排序窗口外的包。 |
 | `queue_full`、`decode_errors`、`alsa_xruns` 增加 | 分别检查消费速度、解码与混音、ALSA 断流。单次暂停后的欠载需和持续播放中的反复欠载分开看。 |
+| `if=usb0` 且 `queue_full` 持续增加 | `written` 是采样周期内 ALSA 实际接收的输出帧数。若为零，查看 `pcm_error` 的 ALSA 负错误码和声卡状态。`PREPARED` 时 `avail` 长期小于 480 且 `hw_ptr` 不动，提示缓冲未填到启动门槛。 |
+
+### 有线无声和空闲底噪
+
+断开手机，等待一秒后执行 `cat /proc/asound/card0/pcm0p/sub0/status`。没有其他播放器占用时应显示 `closed`。`carplayd` 启动时只探测播放设备，首批可播放数据到达后才配置声卡，最后一次写入后空闲 250 ms 释放设备，让 D213 驱动关闭功放。首次播放需要等待功放上电。如果 `closed` 时仍有底噪，记录断开手机和停止服务后的差别，继续检查板端功放和模拟输出。
+
+插入 USB 播放音乐，连续两次读取同一个状态文件，应看到 `RUNNING` 且 `hw_ptr` 和 `appl_ptr` 都前进。暂停再恢复，确认声音恢复。最后拔掉 USB，复测无线播放。`written` 只表示声卡接收帧数，实际出声仍需听测。
 
 如需隔离显示负载，确认原来没有 `/etc/carplay/no-launcher` 后，执行 `touch /etc/carplay/no-launcher` 并重启服务。用已配对手机复测，完成后只删除本次创建的标记并重启服务。`--headless` 会关闭 ALSA，不能用于这个对照。不要为了采集日志创建 `/etc/carplay/arguments`，它会覆盖默认启动参数和自动 AP 管理。
 

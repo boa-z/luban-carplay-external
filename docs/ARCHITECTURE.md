@@ -1,6 +1,6 @@
 # D213 CarPlay 启动与进程架构
 
-重构前，BusyBox 的 `S20carplay` 通过 `carplay-supervisor` 启动 `rt-carplay-demo`。Receiver、USB 和无线会话管理、音频以及本地图形界面由同一个进程持有。新版由 supervisor 分别启动 `carplayd` 和 `carplay-launcher`。`rt-carplay-demo` 继续提供 Android Auto 调试入口。
+含 CarPlay 的固件通过 `S20carplay` 启动 `carplay-supervisor`，由它分别启动 `carplayd` 和 `carplay-launcher`。Android Auto 使用前台 `rt-carplay-demo`，在同一进程中处理接收、显示和输入。仅选择 Android Auto 时不安装上述 CarPlay 服务和 Launcher。
 
 ## 开机顺序
 
@@ -49,10 +49,11 @@ flowchart LR
 | `CARPLAY_LVGL` | 跳过自带 Launcher 及其 LVGL 构建。 |
 | `CARPLAY_AIC_MPP` | 跳过 AIC 硬件解码和投屏显示。若保留 Launcher，它仍可显示本地 LVGL 界面。 |
 | `CARPLAY_ALSA` | 移除本地音频后端和 ALSA 依赖。也可以在运行时用 `carplayd --headless` 跳过音频设备初始化。 |
-| `CARPLAY_USB` | 移除 libusb 和有线 CarPlay 后端。 |
+| `CARPLAY_USB` | 移除 libusb、有线 CarPlay 和 Android Auto AOA USB 入口。 |
 | `CARPLAY_BLUEZ` | 移除 GIO/BlueZ 无线 iAP2 后端。 |
 | `CARPLAY_MFI_HARDWARE` | 移除 Linux I²C 认证后端。使用软件认证时启用 `RTCP_MFI_SOFTWARE` 并提供已获授权的身份。 |
 | `RTCP_MFI_SOFTWARE` | 移除软件认证后端。D213 硬件认证配置使用 I²C。 |
-| `PROJECTION_ANDROIDAUTO` | 跳过 `rt-androidauto` 和 Android Auto 调试入口。D213 Buildroot 对应 `BR2_PACKAGE_RT_CARPLAY_DEMO_ANDROIDAUTO`。 |
+| `PROJECTION_ANDROIDAUTO` | 跳过 `rt-androidauto` 和 Android Auto 调试入口。对应 `BR2_PACKAGE_RT_ANDROIDAUTO`。 |
+| `PROJECTION_CARPLAY` | 跳过 CarPlay 接收器、服务和独立 Launcher。Android Auto 前台程序仍可使用显示和音频。对应 `BR2_PACKAGE_RT_CARPLAY`。 |
 
 板级固件启用 LVGL、MPP、ALSA、USB 和 BlueZ。Linux 原生包保留 ALSA、USB 和 BlueZ。第三方 HMI 在板端可创建 `/etc/carplay/no-launcher`，重启 `S20carplay` 后由自己的程序接管界面，保留 `carplayd` 的音频与传输配置。 [D213 产物与构建](LINUX.md) · [替换内置 Launcher](IPC.md#在-d213-实机替换内置-launcher)

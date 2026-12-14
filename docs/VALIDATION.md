@@ -1,5 +1,7 @@
 # D213 Linux CarPlay 验证
 
+以下 CarPlay 服务验收适用于 `dual` 和 `carplay`。Android Auto 的 USB、TCP 和视频验收见 [Linux 应用指南](LINUX.md#android-auto-video-receiver)。
+
 ## 无线音乐卡顿排查
 
 先用同一部手机、同一首已下载的歌做 USB 和 Wi-Fi 对照。拔掉 USB 后确认串口出现 `RTSP ready on wlan0` 和无线会话，再开始记录。启用无线功能时 USB 仍有优先权。蓝牙用于发现和建立连接，音乐从手机经 Wi-Fi 和 AirPlay RTP 进入 `carplayd`，由 ALSA 线程播放。Launcher 不转发音频。

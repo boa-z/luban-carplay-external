@@ -1,5 +1,7 @@
 # Linux CarPlay 本地接口 v1
 
+本接口由 `carplayd` 提供，适用于 `carplay` 和 `dual` 固件。Android Auto 前台程序的显示与输入路径见 [接收器 API](receivers.md)。
+
 接入方写的是 HMI 客户端。它与 `carplayd` 运行在同一台 Linux 设备、使用同一个 Unix UID。用控制连接收状态、送触摸和配对命令，用视频连接取 H.264，再用自己的解码器和窗口显示。手机连接、身份、配对记录和音频设备继续由 `carplayd` 管理。
 
 | 套接字 | Linux 类型 | 在你的代码中负责什么 |
@@ -25,7 +27,7 @@ python3 scripts/carplay-client.py --state-dir "$state_dir" status
 python3 scripts/carplay-client.py --state-dir "$state_dir" hmi 800 480 30 2
 ```
 
-第一条命令应打印以 `STATE 1` 开头的快照。第二条命令持有主 HMI 连接，申请 `800×480 @ 30 fps` 和两个触摸槽。看到 `display=800x480@30 ... receiver=True` 就表示控制端到端已接通。没有手机时 `video=False`、`touch=False` 是预期状态。按 Ctrl+C 关闭客户端、释放主 HMI，然后可重复执行第二条命令。已安装 `.deb` 时，Python 示例在 `/usr/share/doc/rt-carplay-demo/examples/carplay-client.py`。
+第一条命令应打印以 `STATE 1` 开头的快照。第二条命令持有主 HMI 连接，申请 `800×480 @ 30 fps` 和两个触摸槽。看到 `display=800x480@30 ... receiver=True` 就表示控制端到端已接通。没有手机时 `video=False`、`touch=False` 是预期状态。按 Ctrl+C 关闭客户端、释放主 HMI，然后可重复执行第二条命令。已安装 `.deb` 时，Python 示例在 `/usr/share/doc/rt-carplay-demo/scripts/carplay-client.py`。
 
 ## 在 D213 实机替换内置 Launcher
 
@@ -44,7 +46,7 @@ python3 scripts/carplay-client.py --state-dir "$state_dir" hmi 800 480 30 2
 
 ## 在自己的程序中实现什么
 
-1. **建立持久控制连接。** `connect` 后发送 `UI 1`，收到 `OK 0` 再发 `DISPLAY`。保持同一个文件描述符，直至 HMI 退出或失去连接。`carplay-client.py command` 每次调用都在结束时关闭连接，适合诊断单条命令。HMI 示例用固定的一个连接完成注册和轮询。 [C 控制端示例](examples/carplay-hmi.c) · [Python 控制与视频示例](scripts/carplay-client.py)
+1. **建立持久控制连接。** `connect` 后发送 `UI 1`，收到 `OK 0` 再发 `DISPLAY`。保持同一个文件描述符，直至 HMI 退出或失去连接。`carplay-client.py command` 每次调用都在结束时关闭连接，适合诊断单条命令。HMI 示例用固定的一个连接完成注册和轮询。 [C 控制端示例](../examples/carplay-hmi.c) · [Python 控制与视频示例](../scripts/carplay-client.py)
 2. **用快照更新界面。** 最简单的实现是在控制连接上定期发送 `STATUS`，等待一条快照，再发送下一条命令。希望收到异步更新时，另开一个控制连接发送 `WATCH`，专门接收快照。等 `STATE` 中的宽高和帧率更新后，才使用新的逻辑尺寸。
 3. **配对和触摸使用最新编号。** 无线配对按钮在你的持久控制连接上发送 `PAIR`。当 `pairing` 非零且 `passkey` 有效时，显示六位配对码，用户确认后发送 `CONFIRM <pairing> 1`。触摸先检查 `flags & 64`，再将窗口坐标换算为逻辑像素。例如快照 `session=12`，在 `(100,200)` 按下发 `TOUCH 12 100 200 1 0 0 0`，松开发 `TOUCH 12 100 200 0 0 0 0`。点击投屏或返回车机界面发 `PROJECTION <session> 1` 或 `PROJECTION <session> 0`。
 4. **就绪后打开视频。** `flags & 16` 为真时连接 `video.sock`。先读满 40 字节头，再按头中的长度读满负载。从解码配置和 IDR 开始，将 H.264 送给自己的解码器。Python 示例的 `video` 模式可把负载写给 `ffplay`，适合在具备 Python 和播放器的设备上做单次排查。
@@ -70,6 +72,32 @@ sequenceDiagram
 ```
 
 ## 控制与状态
+
+下面的顺序适合需要显示视频并提交触摸的主 HMI。箭头表示独立的消息或连接，`STATE` 里的编号以服务实际返回为准。
+
+```mermaid
+sequenceDiagram
+    participant H as 自定义 HMI
+    participant C as control.sock
+    participant V as video.sock
+    H->>C: UI 1
+    C-->>H: OK 0
+    H->>C: DISPLAY 800 480 30 2
+    C-->>H: OK 0
+    H->>C: WATCH
+    C-->>H: OK 0
+    C-->>H: STATE 1 ...
+    H->>V: 建立视频连接
+    V-->>H: CPV1 配置和关键帧
+    opt 输入就绪且当前 session 为 12
+        H->>C: TOUCH 12 100 200 1 0 0 0
+        C-->>H: OK 0
+        H->>C: TOUCH 12 100 200 0 0 0 0
+        C-->>H: OK 0
+    end
+```
+
+控制连接断开后，在新连接上重新注册 `UI 1`、提交显示配置并订阅。收到新快照前不要重放旧的触摸或配对指令。只有视频连接断开时可单独重连视频，保留控制连接。
 
 一条命令占一个包，ASCII 编码，无换行和 NUL。参数之间用一个空格。命令包最多 255 字节，服务最多接受八个控制连接，每次接收预留 2048 字节。除 `STATUS` 外，直接回复为 `OK 0` 或 `ERR <负数>`。`OK 0` 表示请求已接受，协商结果通过后续快照确认。在 `WATCH` 连接上，`OK 0` 和初始 `STATE` 是两个包，后续状态推送会合并。每个连接按顺序逐条等待响应。需要明确识别 `STATUS` 的响应时，请在未订阅的连接上执行。
 

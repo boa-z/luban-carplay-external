@@ -1,5 +1,7 @@
 # 独立 Linux 应用
 
+本文中的构建命令从 External Tree 根目录运行。D213 固件构建见[构建指南](build.md)。
+
 GitHub Actions 为 Ubuntu 24.04 的 amd64 和 arm64 构建 `rt-carplay-demo`，每种架构的产物包括 `.deb` 和对应的源码归档。包内的 `carplayd` 提供 POSIX Receiver、USB（libusb）、BlueZ、ALSA 和 Linux I²C/软件认证。控制、状态和 H.264 通过本地 socket 暴露给其他项目。板级固件还提供独立的 LVGL/MPP `carplay-launcher`、启动服务和网络初始化。 [Linux CarPlay 本地接口](IPC.md)
 
 ArtInChip D213ECV-DEMO-V4-0 使用 Luban V1.3.2 的 RISC-V 64 位工具链和板级运行库。要在空板安装系统，在 **D213 RISC-V firmware** 工作流中选择匹配无线模组和认证配置的 `D213ECV-DEMO-V4-0-riscv64-nand-<模组>-<认证配置>` 镜像。要在同版本板级系统上单独调试应用，可下载同一次构建的 `rt-carplay-demo-linux-riscv64-D213-<模组>-<认证配置>`，解压 Actions 附件后执行：
@@ -47,15 +49,28 @@ git submodule update --init --recursive
 cmake -S components/rt-carplay-demo -B output/native -DCMAKE_BUILD_TYPE=Release \
   -DRTCP_MBEDTLS_DIR="$PWD/components/mbedtls" \
   -DRTCP_SOURCE_REVISION="$(cat components/rt-carplay/.source-revision)" \
-  -DCARPLAY_ALSA=ON -DCARPLAY_USB=ON -DCARPLAY_BLUEZ=ON -DCARPLAY_BUILD_TESTS=ON
+  -DCARPLAY_ALSA=ON -DCARPLAY_USB=ON -DCARPLAY_BLUEZ=ON -DCARPLAY_BUILD_TESTS=ON \
+  -DPROJECTION_ANDROIDAUTO=ON
 cmake --build output/native --parallel
 ctest --test-dir output/native --output-on-failure
 ```
 ## Android Auto video receiver
 
+在 D213 上选择前台运行模式。双协议固件先运行 `/etc/init.d/S20carplay stop`，退出后用 `/etc/init.d/S20carplay start` 恢复。仅 Android Auto 的固件没有这个服务。以下参数名来自 `rt-carplay-demo --help`。
+
+| 参数 | 用法 |
+| --- | --- |
+| `androidauto-usb auto` | 自动选择 USB 路由，多个设备时用 `1-2` 一类的物理端口路径替代 `auto` |
+| `androidauto-tcp 5277` | 主动连接本机回环端口，先准备相应转发 |
+| `CERT.pem KEY.pem CA.pem PEER_NAME` | 按此顺序提供客户端证书、私钥、信任链与预期对端名。私钥由当前用户持有，组和其他用户不能有访问权限 |
+| `--state-dir DIR` | 使用当前用户所有、权限 `0700` 的绝对路径，默认 `/var/lib/carplay` |
+| `--playback PCM`、`--capture PCM` | 分别选择 ALSA 播放和采集设备。`--mic-status-first` 只与 `--capture` 一起使用 |
+| `--dashboard` | 显示本地媒体界面，仍需把视频标准输出重定向到文件或管道 |
+| `--display` | 启用 D213 MPP 显示及本地界面，可直接在终端运行。主机原生包没有该选项 |
+
 For a wired phone, use `lsusb -t` to identify its physical route. For example, `rt-carplay-demo androidauto-usb 1-2 client.pem client.key ca.pem peer.example > /mnt/sdcard/aa.h264` selects bus 1, port 2. Monitor `dmesg -w` on another console. Expect the phone to re-enumerate on the same port with a Google accessory device ID and for the application to claim its bulk interface. On unplug the command should exit and release the interface. Repeat on the same route to check a fresh session. The packaged receiver and native USB route tests cover this code. D213 USB timing, actual Android trust provisioning and frame presentation await hardware validation.
 
-Both D213 radio defconfigs enable `BR2_PACKAGE_RT_CARPLAY_DEMO_ANDROIDAUTO`. Clear it for a CarPlay-only application. The enabled build links CarPlay and Android Auto against the same mbedTLS configuration. The firmware manifest records the Android Auto SDK revision. The running system service uses the existing CarPlay configuration. Android Auto TCP is a foreground developer-mode entry point.
+Both D213 radio defconfigs enable `BR2_PACKAGE_RT_CARPLAY` and `BR2_PACKAGE_RT_ANDROIDAUTO`. Use `./build firmware --protocol androidauto` for a foreground USB/TCP receiver without the CarPlay service or `--protocol carplay` for CarPlay alone. The default `dual` build shares one TLS implementation and starts the CarPlay service. Stop that service before starting the Android Auto receiver.
 
 For board acceptance, check `rt-carplay-demo --help` for `androidauto-tcp`, provide a localhost forward to the test phone and provision the client PEM identity, CA and expected TLS peer name. Capture to a writable filesystem using `rt-carplay-demo androidauto-tcp 5277 client.pem client.key ca.pem peer.example > /mnt/sdcard/aa.h264`. Inspect the elementary stream with `ffprobe -f h264 /mnt/sdcard/aa.h264`. Check dimensions, timestamps in the decoder, visual continuity and recovery across a disconnect and fresh invocation. Stdout carries only elementary stream bytes, so transport timestamps require separate instrumentation. This acceptance path does not exercise Bluetooth bootstrap, automatic switching or the board's MPP presentation path. The native test drives an independent TLS peer through the installed application's protocol entry point.
 

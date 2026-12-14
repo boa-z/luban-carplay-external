@@ -39,7 +39,7 @@
 
 ## Android Auto 会话
 
-以 [receiver.h](../components/rt-androidauto/include/rtaa/receiver.h) 和 [core.h](../components/rt-androidauto/include/rtaa/core.h) 为准。Linux 的 [androidauto.c](../components/rt-carplay-demo/platform/linux/androidauto.c) 展示了 USB 与回环 TCP 如何共用接收、播放和退出逻辑。
+以 [receiver.h](../components/rt-androidauto/include/rtaa/receiver.h) 和 [core.h](../components/rt-androidauto/include/rtaa/core.h) 为准。Linux 的 [androidauto.c](../components/rt-carplay-demo/platform/linux/androidauto.c) 展示了 USB、回环 TCP 与无线连接如何共用接收、播放和退出逻辑。
 
 1. 填入 `memory`、`transport`、`tls`、`sink`、`geometry`、`channels` 以及设备名称、厂商和型号。`memory_limit` 包括接收器缓冲区与 TLS 包装层，Mbed TLS 内部分配需另外计入平台预算。
 2. 创建前用 `rtaa_geometry_validate` 检查帧尺寸与视口。应用应同时确认手机支持所请求的分辨率。`io_timeout_ms`、`heartbeat_ms`、`session_timeout_ms` 都以毫秒计。
@@ -61,7 +61,7 @@ rt-carplay-demo androidauto-usb auto client.pem client.key ca.pem peer.example \
     --display --playback default --capture default
 ```
 
-`--display` 使用 AIC MPP 和本地 Launcher。去掉 `--display` 时，标准输出需要重定向到普通文件或解码管道。TCP 入口连接本机回环地址，详见 [USB 和 TCP 操作指南](LINUX.md#android-auto-video-receiver)。应用退出后，双协议系统可执行 `/etc/init.d/S20carplay start` 恢复服务。
+`--display` 使用 AIC MPP 和本地 Launcher。去掉 `--display` 时，视频标准输出需要重定向到普通文件或解码管道。TCP 入口主动连接本机回环地址，无线入口在 AP 上接受手机连接，详见 [Android Auto 操作指南](LINUX.md#android-auto-video-receiver)。应用退出后，双协议系统可执行 `/etc/init.d/S20carplay start` 恢复服务。
 
 ## 排查错误
 

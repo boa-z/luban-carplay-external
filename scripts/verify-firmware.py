@@ -38,12 +38,15 @@ def verify_app(target, radio, carplay, androidauto):
     if androidauto:
         require(re.search(r'\(RPATH\).*?\[\$ORIGIN/\.\./local/lib\]', readelf(application, '-d')),
                 'Android Auto display requires the inherited MPP runtime search path')
+        require((target / 'etc/dbus-1/system.d/bluealsa.conf').is_file(), 'BlueALSA D-Bus policy missing')
     directories = [target / name for name in ('lib', 'usr/lib', 'usr/local/lib')]
     runtime = (
         'usr/sbin/ip', 'usr/sbin/iw', 'usr/sbin/hostapd', 'usr/bin/hostapd_cli',
         'usr/sbin/udhcpd', 'usr/libexec/bluetooth/bluetoothd', 'usr/bin/btattach',
         'usr/bin/bluetoothctl', 'usr/bin/btmon', 'usr/bin/hciconfig',
     )
+    if androidauto:
+        runtime += ('usr/bin/bluealsa',)
     if radio == 'rtl8733bs':
         runtime += ('usr/bin/carplay-rtk-hciattach',)
         for filename in ('rtl8733bs_fw', 'rtl8733bs_config'):
@@ -85,6 +88,12 @@ def verify_app(target, radio, carplay, androidauto):
             candidate = next((directory / library for directory in directories if (directory / library).is_file()), None)
             require(candidate, f'{binary.name} needs {library}, missing from rootfs')
             pending.append(candidate)
+    for service in ('etc/init.d/S95androidauto', 'usr/libexec/androidauto-supervisor'):
+        require(os.access(target / service, os.X_OK) == androidauto, f'{service} differs from protocol configuration')
+    boot = target / 'etc/androidauto/boot-mode'
+    expected = os.environ.get('ANDROID_AUTO_BOOT') or 'off'
+    require((boot.read_text().strip() if boot.exists() else 'off') == expected and
+            (expected == 'off' or androidauto), 'invalid Android Auto boot selection')
     for service in ('etc/init.d/S20carplay', 'usr/libexec/carplay-supervisor', 'usr/libexec/carplay-ap'):
         require(os.access(target / service, os.X_OK) == carplay, f'{service} differs from protocol configuration')
     for service in ('etc/init.d/S00-carplay-boot', 'etc/init.d/S10mdev',
@@ -174,8 +183,11 @@ require((b'androidauto-tcp\x00' in binary) == androidauto,
         'Android Auto TCP entry point differs from product configuration')
 require((b'androidauto-usb\x00' in binary) == androidauto,
         'Android Auto USB entry point differs from product configuration')
+require((b'androidauto-wireless\x00' in binary) == androidauto,
+        'Android Auto wireless entry point differs from product configuration')
 if androidauto:
     require(b'--display\x00' in binary, 'Android Auto board display mode missing from receiver')
+    require(b'--pair-display\x00' in binary, 'Android Auto touchscreen pairing missing from receiver')
 radio = (output / 'target/usr/share/carplay/radio').read_text().strip()
 require(radio in ('aic8800d40', 'rtl8733bs') and radio == manifest.get('wireless_module'),
         'wireless module differs from the firmware manifest')

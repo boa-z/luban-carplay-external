@@ -1,6 +1,6 @@
 # D213 Linux CarPlay 验证
 
-以下 CarPlay 服务验收适用于 `dual` 和 `carplay`。Android Auto 的 USB、TCP 和视频验收见 [Linux 应用指南](LINUX.md#android-auto-video-receiver)。
+以下 CarPlay 服务验收适用于 `dual` 和 `carplay`。Android Auto 的 USB、TCP、无线和视频验收见 [Linux 应用指南](LINUX.md#android-auto-video-receiver)。
 
 ## 无线音乐卡顿排查
 
@@ -57,6 +57,42 @@ cat /proc/asound/card0/pcm0p/sub0/status
 Linux 打包测试和 D213 `scripts/test-d213-carplay` 覆盖 PCM 短写、无线乱序与时间戳回绕、切换 USB、Opus 和真实 AAC-LC 样本阻塞恢复。QEMU C906 使用 ALSA null 和模拟写入，无法验证射频、真实声卡中断或主观听感。板测请分别覆盖连续播放、切歌、导航插播、暂停恢复和 USB 抢占。
 
 ## 支持矩阵
+
+### D213 Linux Android Auto 实机验收，2026-12-15
+
+Redmi Note 8，PixelOS Android 17，Android Auto 18.1.664444-release。板端使用 [compat 配置](LINUX.md#首次-channelopen-对照)。USB 和无线均协商 AAP 1.7、TLS 1.2，证书验证结果为零。发现响应正文 375 B，加消息 ID 后 377 B，TLS 记录 406 B，含 AAP 头共 410 B。下表时间为各一次串口记录中从记录响应到收到视频 ChannelOpen 请求的 `epoch_ms` 差值。
+
+| 环境 | 结果 | 证据边界 |
+| --- | --- | --- |
+| Linux Host | PASS 20/20 | 双协议扩展测试，包括模拟 AP 启停、DHCP 失败回收、隔离 D-Bus 注册与未加密连接拒绝，以及伪终端上的配对确认、拒绝、Ctrl+C 和 UUID 缺失恢复 |
+| Clang ASan/UBSan | PASS 6/6 | Android Auto 日志、TCP、AP、传输对照、模拟 BlueZ 和 `androidauto_pair` 测试 |
+| D213 Linux 独立应用 | PASS | RISC-V 交叉编译，QEMU 加载板端运行库，验证 `--help` 及 `--pair` 拒绝无终端输入。未重新构建固件。 |
+| `androidauto_transports` | PASS | 虚拟 USB 和 RFCOMM 流、真实回环 TCP、合成身份双向 TLS。比较三条路径的 Discovery 字节，验证版本拒绝、中途断线、重新启动及同端口复用、ChannelOpen、H.264 和 FFmpeg 单帧解码。不是自动重连或 MPP 显示测试。 |
+| USB AOA 连接 | PASS | 用户确认连接正常。路由 `1-1`，重枚举 1118 ms，接口 0，端点 IN `0x81`、OUT `0x01`。117 ms 后收到视频通道请求，视频 1 和媒体 5 已打开。所附日志止于媒体通道。 |
+| 无线接入 | PASS | 配对、HFP CVSD 参数协商、RFCOMM 9、WPP 6.0 消息 5/7 状态 0、TCP 接入成功。未单独核对 DHCP 租约。 |
+| 无线显示及触摸 | PASS | 170 ms 后收到视频通道请求，九个通道均打开。H.264 首包 25 B，Fusion 显示 800×480 视频。用户确认界面可见且触摸操作正常。 |
+| 后续验收 | NOT_RUN | USB 独立首帧和触摸记录、扬声器、麦克风采集、长稳、重连、Google DHU 和 RT-Thread 实机。HFP 尚未接入 SCO 通话路由。 |
+
+此前 `baseline` 在两条路径均停在首次 ChannelOpen 前。`compat` 同时补齐描述字段和启用麦克风，单独的 `identity`、`mic` 尚未实机对照，无法判定哪项是必要条件。
+
+JanRi3D/OpenAuto `8aedc833` 的 `docs/TEST-RESULTS.md` 记录了另一台手机缺少音频输入描述时的断开现象。此处只用它提出对照假设。使用 `andreknieriem/open-headunit` `cc94fb39` 的 `control.proto` 独立解码，原 250 字节样本缺少必填字段 3、4、5、9、11，`discovery-compat.hex` 的 375 字节样本通过初始化和逐字节回编码。`mrmees/open-android-auto` `61eab61c` 将这些字段定义为可选，六组发现样本均通过 `scripts/verify-protocol.py`。这些样本来自测试配置，不能证明手机实际执行了相同检查。
+
+复测无线专项时，在 External Tree 根目录执行以下命令。需要已初始化的子模块、GIO、ALSA、libusb 开发文件和 OpenSSL。`androidauto_bluez` 还需 `dbus-run-session` 和 CMake 所选 Python 的 `dbus`、`gi` 模块；缺少时该测试不会注册。FFmpeg 需带 `libx264`，未安装时解码结果为 `NOT_RUN`。检查 `ctest -N` 和详细输出，不要以普通 `host-test` 代替无线专项。
+
+```sh
+cmake -S components/rt-carplay-demo -B /tmp/aa-wireless-host \
+  -DRTCP_MBEDTLS_DIR="$PWD/components/mbedtls" -DPROJECTION_ANDROIDAUTO=ON \
+  -DANDROID_AUTO_WIRELESS=ON -DCARPLAY_BUILD_TESTS=ON -DCARPLAY_ALSA=ON -DCARPLAY_USB=ON
+cmake --build /tmp/aa-wireless-host -j4
+ctest --test-dir /tmp/aa-wireless-host -N
+ctest --test-dir /tmp/aa-wireless-host -V -R '^androidauto_'
+```
+
+**Android Auto 服务。** 在 External Tree 运行 `python3 scripts/test-androidauto-service.py`，通过临时根目录和模拟接收器验证缺失配置、CarPlay 互斥、自启、退出重试、停止、临时切换 USB 和恢复 CarPlay。板端按 [服务管理](LINUX.md#android-auto-服务) 启用无线，重启后查看 `status`，核对屏幕配对、主动拒绝、超时拒绝、授权后 RFCOMM 和 TCP、TLS、首帧与触摸。断开后确认能再次连接，最后 `disable` 检查 CarPlay 恢复。Host 测试不覆盖实机触摸、无线模组或投屏。
+
+**无线监听与 HFP 对照。** Host 模拟 BlueZ 通过推进单调时钟验证 120 秒后不重启热点、拒绝新配对、允许人工确认 HFP 请求、重新开放窗口及退出清理。真实手机上请先观察两个 UUID，再等待超过 120 秒，检查 `bluetoothctl show` 中 `Powered: yes`、`Discoverable: no`、`Pairable: no`。确认未重新启动热点，再从已配对手机尝试 Android Auto，必要时执行 `/etc/init.d/S95androidauto discover`。分别记录开启和关闭 HFP 后的服务授权、PCM 更新、RFCOMM、WPP、TCP 和首帧。
+
+协议方向参考 [open-android-auto 的无线流程](https://github.com/mrmees/open-android-auto/blob/61eab61c5f9968154ff1a80faa8c0a427b208479/docs/channels/wifi-projection.md)。本地核对 BlueZ 5.62 `src/profile.c` 的通用 SDP 记录和 HF 默认参数，车机继续发布 Android Auto 专用 UUID 并监听 RFCOMM 9，手机按 SDP 记录发起连接。BlueALSA 3.1.0 `src/bluez.c` 与 `src/ba-rfcomm.c` 负责 HF 注册和控制链路协商。没有采用参考项目中的自动批准、移除系统 SDP 记录或关闭认证做法。尚无证据证明此手机必须先连接 HFP。
 
 **Android Auto，2026-12-02。** 共享 Linux 应用支持前台选择指定 USB 物理端口的 AOA 模式或本机 TCP 视频模式。独立 Host TLS 对端已覆盖双向认证、服务发现、视频启动、样本交付、ACK 和远端关闭。libusb 测试使用模拟设备，覆盖指定端口、切换时短暂消失、重新枚举、接口占用和超时的部分传输。Android Auto SDK 用 Clang 19 和 External Tree 的 mbedTLS 2.28.10 完成 ASan/UBSan 7/7。原有 CarPlay SDK 回归在隔离网络中通过 76/76。运行 `./build host-test` 与 `./build package-linux` 可分别复测协议和启用 libusb 的打包应用。
 

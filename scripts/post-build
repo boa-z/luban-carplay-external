@@ -2,6 +2,17 @@
 set -eu
 
 target=$1
+rm -f "$target/etc/androidauto/boot-mode"
+if grep -qx 'BR2_PACKAGE_RT_ANDROIDAUTO=y' "${BR2_CONFIG:?}"; then
+    install -d -m 0700 "$target/etc/androidauto"
+    case "${ANDROID_AUTO_BOOT:-off}" in
+        off) ;;
+        wireless|usb) printf '%s\n' "$ANDROID_AUTO_BOOT" >"$target/etc/androidauto/boot-mode" ;;
+        *) echo 'ANDROID_AUTO_BOOT must be off, wireless or usb' >&2; exit 2 ;;
+    esac
+else
+    rm -f "$target/etc/init.d/S95androidauto" "$target/usr/libexec/androidauto-supervisor"
+fi
 if [ -f "$target/etc/androidauto/client.key" ]; then
     chmod 0700 "$target/etc/androidauto"
     chmod 0600 "$target/etc/androidauto/client.key"

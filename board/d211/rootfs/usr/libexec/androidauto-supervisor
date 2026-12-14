@@ -1,0 +1,57 @@
+#!/bin/sh
+set -eu
+exec </dev/null >/dev/console 2>&1
+
+child=
+cleanup() {
+    if [ -n "$child" ]; then
+        kill -TERM "$child" 2>/dev/null || :
+        wait "$child" || :
+    fi
+    rm -f /var/run/androidauto.mode /var/run/androidauto.profile /var/run/androidauto.pid
+}
+trap cleanup EXIT
+trap 'exit 0' INT TERM
+
+mode=$1
+profile=${2:-baseline}
+capture=${3:-default}
+case "$mode" in
+    wireless) set -- androidauto-wireless wlan0 ;;
+    usb) set -- androidauto-usb auto ;;
+    *) exit 2 ;;
+esac
+set -- "$@" /etc/androidauto/client.crt /etc/androidauto/client.key /etc/androidauto/gal-root.pem - --trust android-auto-ca --display
+if [ "$mode" = wireless ]; then
+    set -- "$@" --channel 36 --pair-display --listen
+    if [ ! -e /etc/androidauto/no-hfp ]; then set -- "$@" --hfp; fi
+fi
+case "$profile" in
+    baseline) ;;
+    identity) set -- "$@" --discovery-info ;;
+    mic) set -- "$@" --capture "$capture" ;;
+    compat) set -- "$@" --discovery-info --capture "$capture" ;;
+    *) exit 2 ;;
+esac
+echo "$profile" >/var/run/androidauto.profile
+echo "$mode" >/var/run/androidauto.mode
+delay=1
+while :; do
+    echo "androidauto: starting $mode receiver profile=$profile"
+    /usr/bin/rt-carplay-demo "$@" &
+    child=$!
+    result=0
+    wait "$child" || result=$?
+    child=
+    if [ "$result" = 2 ]; then
+        echo 'androidauto: configuration rejected, stopping' >&2
+        exit 2
+    fi
+    if [ "$result" = 0 ]; then delay=1; fi
+    echo "androidauto: receiver exited rc=$result, retry in ${delay}s"
+    sleep "$delay" &
+    child=$!
+    wait "$child" || :
+    child=
+    if [ "$delay" -lt 8 ]; then delay=$((delay * 2)); fi
+done

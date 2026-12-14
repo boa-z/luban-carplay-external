@@ -20,6 +20,14 @@ stop() {
 
 case "${1:-}" in
     start)
+        if [ -x /etc/init.d/S95androidauto ]; then
+            mkdir /var/run/projection-start
+            trap 'rmdir /var/run/projection-start' EXIT
+        fi
+        if [ -x /etc/init.d/S95androidauto ] && { [ -f /etc/androidauto/boot-mode ] || [ -s /var/run/androidauto.pid ]; }; then
+            echo 'carplay: Android Auto selected, use S95androidauto disable to restore CarPlay'
+            exit 0
+        fi
         start-stop-daemon -S -q -o -b -m -p "$pid" -x /bin/sh -- "$supervisor"
         ;;
     stop)

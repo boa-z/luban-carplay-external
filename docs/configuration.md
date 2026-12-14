@@ -76,6 +76,6 @@ jq '{protocols,source_mode,components,wireless_module,authentication_profile,har
 | `Missing ... at ...` | 在 External Tree 根目录运行 `git submodule update --init --recursive`，确认该提交可获取 |
 | 配置提示协议或无线模组冲突 | 换用独立输出目录，在相同环境下执行 `configure` 和 `app` |
 | 主机链接提示目标架构不匹配 | 主机使用 `sdk` 的前缀，D213 使用交叉工具链与对应的 staging，分别配置 CMake 构建目录 |
-| 单协议 Android Auto 开机没有界面 | 从板端运行 `rt-carplay-demo --help`，按 [Linux 应用](LINUX.md) 配置 USB 或 TCP 并加 `--display` |
+| 单协议 Android Auto 开机没有界面 | 从板端运行 `rt-carplay-demo --help`，按 [Linux 应用](LINUX.md) 配置 USB、TCP 或无线完整投屏并加 `--display` |
 
 `hardware_validated` 记录硬件验收状态。构建过程校验 ELF、运行库、设备树、镜像分区和 CRC，真机配对、音视频和重连另见[验收记录](VALIDATION.md)。

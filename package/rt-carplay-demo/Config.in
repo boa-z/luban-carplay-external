@@ -9,4 +9,5 @@ config BR2_PACKAGE_RT_CARPLAY_DEMO
 	depends on !BR2_PACKAGE_RT_CARPLAY || BR2_PACKAGE_BLUEZ5_UTILS
 	help
 	  Build the selected receivers for the AIC display. CarPlay includes
-	  a service and launcher. Android Auto provides USB and TCP modes.
+	  a service and launcher. Android Auto provides USB, TCP and experimental
+	  wireless modes using BlueZ, hostapd and udhcpd on the D213 board.

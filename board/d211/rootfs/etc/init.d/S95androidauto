@@ -1,0 +1,122 @@
+#!/bin/sh
+set -eu
+
+config=/etc/androidauto
+boot=$config/boot-mode
+pid=/var/run/androidauto.pid
+supervisor=/usr/libexec/androidauto-supervisor
+carplay=/etc/init.d/S20carplay
+if [ "${1:-}" != status ] && [ "${1:-}" != pair ]; then
+    mkdir /var/run/projection-start
+    trap 'rmdir /var/run/projection-start' EXIT
+fi
+mode=off
+if [ -f "$boot" ]; then
+    mode=$(cat "$boot")
+fi
+
+running() {
+    [ -s "$pid" ] || return 1
+    read -r process <"$pid" || return 1
+    case "$process" in ''|*[!0-9]*) return 1 ;; esac
+    tr '\000' '\n' 2>/dev/null <"/proc/$process/cmdline" | grep -Fxq "$supervisor"
+}
+
+stop() {
+    if ! running; then
+        rm -f "$pid"
+        return 0
+    fi
+    kill -TERM "$process" || return 1
+    for attempt in 1 2 3 4 5 6 7 8 9 10; do
+        [ -e "$pid" ] || return 0
+        sleep 1
+    done
+    echo 'androidauto: supervisor still stopping' >&2
+    return 1
+}
+
+case "${1:-}" in
+    discover)
+        if ! running || [ "$(cat /var/run/androidauto.mode)" != wireless ]; then exit 1; fi
+        set -- /run/aa-ap-*/listening
+        if [ "$#" != 1 ] || [ ! -f "$1" ]; then
+            echo 'androidauto: receiver is not waiting for RFCOMM' >&2
+            exit 1
+        fi
+        : >"${1%/*}/discover"
+        echo 'androidauto: requested a new pairing window'
+        exit 0 ;;
+    pair)
+        if ! running || [ "$(cat /var/run/androidauto.mode)" != wireless ]; then
+            echo 'androidauto: wireless service is not running' >&2
+            exit 1
+        fi
+        set -- /run/aa-ap-*/pair-*.pending
+        if [ "$#" != 1 ] || [ ! -f "$1" ]; then
+            echo 'androidauto: expected one pending Bluetooth request' >&2
+            exit 1
+        fi
+        cat "$1"
+        printf '\nCheck phone and request. Approve? (yes/no) '
+        IFS= read -r reply || exit 1
+        if [ "$reply" != yes ]; then reply=no; fi
+        mv "$1" "$1.$reply" || exit 1
+        echo 'androidauto: response submitted, check BlueZ log'
+        exit 0 ;;
+    status)
+        echo "androidauto: boot=$mode"
+        if running; then
+            echo "androidauto: running pid=$process mode=$(cat /var/run/androidauto.mode) profile=$(cat /var/run/androidauto.profile)"
+        else
+            echo 'androidauto: stopped'
+            exit 3
+        fi
+        exit 0 ;;
+    disable)
+        stop
+        rm -f "$boot"
+        rmdir /var/run/projection-start
+        trap - EXIT
+        if [ -x "$carplay" ]; then "$carplay" start; fi
+        exit 0 ;;
+    stop) stop; exit 0 ;;
+    start)
+        if running; then exit 0; fi
+        if [ "$mode" = off ] && [ $# -eq 1 ]; then exit 0; fi ;;
+    restart)
+        if running; then mode=$(cat /var/run/androidauto.mode); fi ;;
+    enable) mode=wireless ;;
+    *) echo "Usage: $0 {enable|start|restart} [wireless|usb] [baseline|identity|mic|compat] [capture-pcm] | discover | pair | stop | status | disable" >&2; exit 2 ;;
+esac
+
+mode=${2:-$mode}
+case "$mode" in wireless|usb) ;; *) echo 'androidauto: choose wireless or usb' >&2; exit 2 ;; esac
+profile=${3:-baseline}
+case "$profile" in
+    baseline|identity) [ "$#" -le 3 ] || exit 2 ;;
+    mic|compat) [ "$#" -le 4 ] || exit 2 ;;
+    *) echo 'androidauto: choose baseline, identity, mic or compat' >&2; exit 2 ;;
+esac
+for file in client.crt client.key gal-root.pem; do
+    if [ ! -s "$config/$file" ] || [ ! -r "$config/$file" ]; then
+        echo "androidauto: missing or unreadable $config/$file" >&2
+        exit 1
+    fi
+done
+if [ "$1" = enable ]; then
+    printf '%s\n' "$mode" >"$boot.new"
+    mv "$boot.new" "$boot"
+fi
+stop
+if [ -x "$carplay" ]; then "$carplay" stop; fi
+start-stop-daemon -S -q -b -m -p "$pid" -x /bin/sh -- "$supervisor" "$mode" "$profile" "${4:-default}"
+for attempt in 1 2 3 4 5; do
+    if running && [ -s /var/run/androidauto.mode ]; then
+        echo "androidauto: $mode supervisor started pid=$process"
+        exit 0
+    fi
+    sleep 1
+done
+echo 'androidauto: supervisor failed to start' >&2
+exit 1

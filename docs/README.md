@@ -8,7 +8,7 @@
 | 查默认值、环境变量和增量编译 | [配置参考](configuration.md) | 可复现的构建命令和独立输出目录 |
 | 维护第三方 C 或 CMake 应用 | [SDK 接入](sdk.md) | 仅用安装目录链接的应用 |
 | 处理会话、音频、视频和触摸 | [接收器 API](receivers.md) | 明确的资源归属、回调时序和错误处理 |
-| 使用原生 Linux 包、USB 或 TCP | [Linux 应用](LINUX.md) | 服务进程或前台接收器 |
+| 使用原生 Linux 包、USB、TCP 或无线模式 | [Linux 应用](LINUX.md) | 服务进程或前台接收器 |
 | 编写 Qt、LVGL 或其他 HMI | [IPC v1](IPC.md) | 持久控制连接和 H.264 视频流 |
 | 排查启动和资源占用 | [进程架构](ARCHITECTURE.md) | 服务、线程和硬件分工 |
 | 在 D213 上验收 | [验证记录](VALIDATION.md) | 可对照的日志与实机现象 |

@@ -136,6 +136,11 @@ if [[ "$mode" == configure || ! -f "$out/.config" || "$tree/target/configs/$conf
         if [[ $protocol == androidauto ]]; then
             disable=RT_CARPLAY
             sed -i '/^BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES=/d; /^BR2_GLOBAL_PATCH_DIR=/d' "$out/.config"
+        else
+            sed -i -e 's/^BR2_PACKAGE_BLUEZ_ALSA=y$/# BR2_PACKAGE_BLUEZ_ALSA is not set/' \
+                -e 's/^BR2_PACKAGE_SBC=y$/# BR2_PACKAGE_SBC is not set/' \
+                -e 's/^BR2_PACKAGE_LIBSNDFILE=y$/# BR2_PACKAGE_LIBSNDFILE is not set/' \
+                -e 's/^BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_AUDIO=y$/# BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_AUDIO is not set/' "$out/.config"
         fi
         sed -i "s/^BR2_PACKAGE_${disable}=y$/# BR2_PACKAGE_${disable} is not set/" "$out/.config"
         make "${args[@]}" olddefconfig
@@ -200,6 +205,9 @@ fi
 if [[ "$mode" == firmware ]]; then
     for package in bluez5_utils hostapd; do
         patch_inputs=$(sha256sum "$tree"/patches/"$package"/*.patch | sha256sum)
+        if [[ $package == bluez5_utils ]]; then
+            patch_inputs=$(printf '%s %s' "$patch_inputs" "$(grep '^BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_AUDIO=' "$out/.config" || :)" | sha256sum)
+        fi
         record="$out/.carplay-$package"
         if [[ ! -f "$record" || $(<"$record") != "$patch_inputs" ]]; then
             make "${args[@]}" "$package-distclean"

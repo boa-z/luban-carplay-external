@@ -1,6 +1,6 @@
 # D213 CarPlay 启动与进程架构
 
-含 CarPlay 的固件通过 `S20carplay` 启动 `carplay-supervisor`，由它分别启动 `carplayd` 和 `carplay-launcher`。Android Auto 使用前台 `rt-carplay-demo`，在同一进程中处理接收、显示和输入。仅选择 Android Auto 时不安装上述 CarPlay 服务和 Launcher。
+含 CarPlay 的固件默认通过 `S20carplay` 启动 `carplay-supervisor`，由它分别启动 `carplayd` 和 `carplay-launcher`。选定 Android Auto 自启后，`S20carplay` 跳过启动，蓝牙初始化后 `S95androidauto` 启动 `androidauto-supervisor`。它管理现有接收器进程的退出和重连，接收、触摸配对、显示和输入共享主线程。仅选择 Android Auto 时不安装 CarPlay 服务和独立 Launcher。见 [服务管理](LINUX.md#android-auto-服务)。
 
 ## 开机顺序
 

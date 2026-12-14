@@ -6,7 +6,7 @@
 	url = https://github.com/boa-z/rt-carplay-demo.git
 [submodule "components/mbedtls"]
 	path = components/mbedtls
-	url = https://github.com/Mbed-TLS/mbedtls.git
+	url = https://github.com/boa-z/mbedtls.git
 [submodule "components/rt-androidauto"]
 	path = components/rt-androidauto
 	url = https://github.com/boa-z/rt-androidauto.git

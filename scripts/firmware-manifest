@@ -27,17 +27,19 @@ firmware = [image for image in firmware if image.name.startswith('d211_')]
 if not firmware:
     raise SystemExit('CarPlay: no D211 firmware image in ' + str(images))
 
-package = images.parent / 'build/rt-carplay-demo-custom'
-components = {
-    name: (package / directory / '.source-revision').read_text().strip()
-    for name, directory in (
-        ('rt-carplay-demo', 'source'), ('rt-carplay', 'rt-carplay'),
-        ('mbedtls', 'mbedtls'), ('lvgl', 'lvgl'),
-    )
-}
-if 'BR2_PACKAGE_RT_CARPLAY_DEMO_ANDROIDAUTO=y' in Path(os.environ['BR2_CONFIG']).read_text().splitlines():
-    components['rt-androidauto'] = (package / 'rt-androidauto/.source-revision').read_text().strip()
-patches = {str(path.relative_to(tree)): sha256(path) for path in sorted(tree.glob('patches/*/*.patch'))}
+build = images.parent / 'build'
+package = build / 'rt-carplay-demo-custom'
+config = Path(os.environ['BR2_CONFIG']).read_text().splitlines()
+protocols = [name for name in ('carplay', 'androidauto') if f'BR2_PACKAGE_RT_{name.upper()}=y' in config]
+carplay = 'carplay' in protocols
+sources = {f'rt-{name}': build / f'rt-{name}-custom/source' for name in protocols}
+sources['rt-carplay-demo'] = package / 'source'
+sources['lvgl'] = package / 'lvgl'
+sources['mbedtls'] = build / f'rt-{protocols[0]}-custom/mbedtls'
+if not carplay:
+    sources['media-helpers'] = package / 'media'
+components = {name: (path / '.source-revision').read_text().strip() for name, path in sources.items()}
+patches = {str(path.relative_to(tree)): sha256(path) for path in sorted(tree.glob('patches/*/*.patch'))} if carplay else {}
 binary = Path(os.environ['TARGET_DIR']) / 'usr/bin/rt-carplay-demo'
 auth_profile = (binary.parents[1] / 'share/carplay/auth-profile').read_text().strip()
 radio = (binary.parents[1] / 'share/carplay/radio').read_text().strip()
@@ -56,6 +58,8 @@ manifest = {
     'integration_commit': git(tree, 'rev-parse', 'HEAD'),
     'integration_dirty': bool(git(tree, 'status', '--porcelain', '--ignore-submodules=dirty')),
     'components': components,
+    'protocols': protocols,
+    'source_mode': 'worktree' if os.environ.get('PROJECTION_DEV') == '1' else 'gitlink',
     'authentication_profile': auth_profile,
     'authentication_identity_embedded': bool(os.environ.get('CARPLAY_PRIVATE_MFI_DIR')),
     'wireless_module': radio,
@@ -68,7 +72,7 @@ manifest = {
     'toolchain': 'riscv64-linux-glibc-x86_64-V2.10.1 (GCC 10.4)',
     'configuration_sha256': sha256(Path(os.environ['BR2_CONFIG'])),
     'application_sha256': sha256(binary),
-    'carplay_programs_sha256': {name: sha256(binary.with_name(name)) for name in ('carplayd', 'carplay-launcher')},
+    'carplay_programs_sha256': {name: sha256(binary.with_name(name)) for name in ('carplayd', 'carplay-launcher')} if carplay else {},
     'images': records,
 }
 checksums = {name: record['sha256'] for name, record in records.items()}

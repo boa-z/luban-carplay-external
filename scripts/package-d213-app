@@ -11,9 +11,15 @@ package=$2
 archive=$package/rt-carplay-demo-d213-riscv64.tar.gz
 extracted=$package/receiver-package
 mkdir -p "$extracted"
-tar -czf "$archive" -C "$output/target" usr/bin/rt-carplay-demo usr/bin/carplayd usr/bin/carplay-launcher \
+programs=(usr/bin/rt-carplay-demo)
+if grep -qx 'BR2_PACKAGE_RT_CARPLAY=y' "$output/.config"; then
+    programs+=(usr/bin/carplayd usr/bin/carplay-launcher)
+fi
+tar -czf "$archive" -C "$output/target" "${programs[@]}" \
     -C "$output/images" firmware-manifest.json
 tar -xzf "$archive" -C "$extracted"
 cd "$extracted"
 jq -er '.application_sha256 + "  usr/bin/rt-carplay-demo"' firmware-manifest.json | sha256sum -c -
-jq -er '.carplay_programs_sha256 | to_entries[] | "\(.value)  usr/bin/\(.key)"' firmware-manifest.json | sha256sum -c -
+if (( ${#programs[@]} > 1 )); then
+    jq -er '.carplay_programs_sha256 | to_entries[] | "\(.value)  usr/bin/\(.key)"' firmware-manifest.json | sha256sum -c -
+fi

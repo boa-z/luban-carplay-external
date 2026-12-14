@@ -1,0 +1,6 @@
+config BR2_PACKAGE_RT_ANDROIDAUTO
+	bool "rt-androidauto SDK"
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	depends on BR2_USE_MMU
+	help
+	  Install the Android Auto receiver into the staging sysroot.

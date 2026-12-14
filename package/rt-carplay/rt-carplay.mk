@@ -1,0 +1,18 @@
+RT_CARPLAY_OVERRIDE_SRCDIR = $(BR2_EXTERNAL_CARPLAY_PATH)/package/rt-carplay
+RT_CARPLAY_SRCDIR = $(RT_CARPLAY_DIR)/source
+RT_CARPLAY_BUILDDIR = $(RT_CARPLAY_DIR)/build
+RT_CARPLAY_INSTALL_STAGING = YES
+RT_CARPLAY_INSTALL_TARGET = NO
+RT_CARPLAY_LICENSE = GPL-3.0-or-later
+RT_CARPLAY_LICENSE_FILES = LICENSE
+RT_CARPLAY_CONF_OPTS = -DRTCP_BUILD_TESTS=OFF -DRTCP_INSTALL=ON -DRTCP_LOG_PAIRING=ON \
+	-DRTCP_MBEDTLS_DIR=$(@D)/mbedtls -DRTCP_SOURCE_REVISION=$$(head -c 40 $(@D)/source/.source-revision) \
+	-DRTCP_MFI_SOFTWARE=$(if $(filter software,$(CARPLAY_AUTH_PROFILE)),ON,OFF)
+
+define RT_CARPLAY_PREPARE
+	$(call projection-source,rt-carplay,source)
+	$(call projection-source,mbedtls,mbedtls)
+endef
+RT_CARPLAY_POST_RSYNC_HOOKS += RT_CARPLAY_PREPARE
+
+$(eval $(cmake-package))

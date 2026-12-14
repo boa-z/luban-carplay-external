@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+tree=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+protocol=$1
+jobs=$2
+case "$protocol" in
+    carplay|androidauto|dual) ;;
+    *) echo 'Expected dual, carplay or androidauto' >&2; exit 2 ;;
+esac
+mode=pin
+if [[ $PROJECTION_DEV == 1 ]]; then mode=worktree; fi
+work=${CARPLAY_OUTPUT:-$tree/output}/sdk-$protocol-$mode
+mkdir -p "$work"
+work=$(cd "$work" && pwd -P)
+exec 9>"$work/.lock"
+flock 9
+prefix=$work/prefix
+options=(-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib)
+prepare() {
+    "$tree/scripts/prepare-component" "$tree" "$1" "$mode" "$work/$1"
+}
+install_component() {
+    local name=$1
+    shift
+    cmake -S "$work/$name" -B "$work/build-$name" "${options[@]}" "$@"
+    cmake --build "$work/build-$name" --target install --parallel "$jobs"
+}
+prepare mbedtls
+if [[ $protocol != androidauto ]]; then
+    prepare rt-carplay
+    revision=$(<"$work/rt-carplay/.source-revision")
+    install_component rt-carplay -DRTCP_BUILD_TESTS=OFF -DRTCP_MBEDTLS_DIR="$work/mbedtls" \
+        -DRTCP_SOURCE_REVISION="${revision%-dirty}"
+fi
+if [[ $protocol != carplay ]]; then
+    prepare rt-androidauto
+    if [[ $protocol == dual ]]; then
+        install_component rt-androidauto -DRTAA_TESTS=OFF -DRTAA_CARPLAY_TLS=ON -DCMAKE_PREFIX_PATH="$prefix"
+    else
+        install_component rt-androidauto -DRTAA_TESTS=OFF -DRTAA_MBEDTLS_SOURCE="$work/mbedtls"
+    fi
+fi
+printf 'CMAKE_PREFIX_PATH=%s\nPKG_CONFIG_PATH=%s/lib/pkgconfig\n' "$prefix" "$prefix"

@@ -4,7 +4,12 @@ set -eu
 target=$1
 rm -f "$target/etc/init.d/S50telnet" "$target/etc/init.d/S98carplay" "$target/etc/init.d/S99burn-in"
 rm -f "$target/usr/bin/rtk_hciattach"
-chmod 0755 "$target/usr/libexec/carplay-ap"
+if grep -qx 'BR2_PACKAGE_RT_CARPLAY=y' "${BR2_CONFIG:?}"; then
+    chmod 0755 "$target/usr/libexec/carplay-ap"
+else
+    CARPLAY_AUTH_PROFILE=none
+    rm -f "$target/etc/init.d/S20carplay" "$target/usr/libexec/carplay-supervisor" "$target/usr/libexec/carplay-ap"
+fi
 install -d -m 0700 "$target/var/lib/bluetooth"
 install -d -m 0755 "$target/usr/share/carplay"
 credentials=$target/var/lib/carplay-mfi
@@ -19,6 +24,9 @@ elif [ -L "$credentials" ] || { [ -e "$credentials" ] && [ ! -d "$credentials" ]
     exit 1
 fi
 case "${CARPLAY_AUTH_PROFILE:-hardware}" in
+    none)
+        profile=none
+        ;;
     hardware)
         profile=hardware
         rm -f "$target/usr/share/carplay/diplay-local.args"
@@ -26,7 +34,7 @@ case "${CARPLAY_AUTH_PROFILE:-hardware}" in
     software)
         cache=${BUILD_DIR:?}/rt-carplay-demo-custom/build/CMakeCache.txt
         grep -qx 'CARPLAY_MFI_HARDWARE:BOOL=OFF' "$cache"
-        grep -qx 'RTCP_MFI_SOFTWARE:BOOL=ON' "$cache"
+        grep -qx 'RTCP_MFI_SOFTWARE:BOOL=ON' "$BUILD_DIR/rt-carplay-custom/build/CMakeCache.txt"
         profile=software
         install -d -m 0700 "$credentials"
         if [ -n "${CARPLAY_PRIVATE_MFI_DIR:-}" ]; then
@@ -45,6 +53,7 @@ else
 fi
 printf '%s\n' "$radio" >"$target/usr/share/carplay/radio"
 for application in "$target/usr/bin/rt-carplay-demo" "$target/usr/bin/carplay-launcher"; do
+    if [ "$profile" = none ] && [ "$application" = "$target/usr/bin/carplay-launcher" ]; then continue; fi
     "$HOST_DIR/bin/patchelf" --remove-rpath "$application"
     "$HOST_DIR/bin/patchelf" --force-rpath --set-rpath '$ORIGIN/../local/lib' "$application"
 done

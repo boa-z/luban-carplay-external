@@ -4,8 +4,25 @@ export PYTHONDONTWRITEBYTECODE=1
 
 tree=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 mode=${1:-firmware}
+protocol=${PROJECTION_PROTOCOL:-dual}
+export PROJECTION_DEV=0
+if [[ $mode =~ ^(configure|app|firmware|sdk)$ ]]; then
+    if (($#)); then shift; fi
+    while (($#)); do
+        case "$1" in
+            --dev) PROJECTION_DEV=1 ;;
+            --release) PROJECTION_DEV=0 ;;
+            --protocol) protocol=${2:?expected dual, carplay or androidauto}; shift ;;
+            *) echo "Unknown option: $1" >&2; exit 2 ;;
+        esac
+        shift
+    done
+fi
 jobs=${JOBS:-8}
 sdk=${CARPLAY_SDK_ROOT:-$(dirname -- "$tree")}
+if [[ $mode == sdk ]]; then
+    exec bash "$tree/scripts/install-sdk" "$protocol" "$jobs"
+fi
 if [[ "$mode" == package-linux ]]; then
     exec bash "$tree/scripts/package-linux" "${CARPLAY_OUTPUT:-$tree/output/linux-package}" "$jobs"
 fi
@@ -19,7 +36,7 @@ if [[ "$mode" == host-test ]]; then
 fi
 case "$mode" in
     configure|app|firmware|firmware-private) ;;
-    *) echo 'Usage: build [configure|app|firmware|firmware-private|host-test|package-linux]' >&2; exit 2 ;;
+    *) echo 'Usage: build [configure|app|firmware|sdk|firmware-private|host-test|package-linux] [--protocol dual|carplay|androidauto] [--dev|--release]' >&2; exit 2 ;;
 esac
 if [[ ! -f "$sdk/package/Makefile.sdk" ]]; then
     echo 'CarPlay: set CARPLAY_SDK_ROOT to the Luban CarPlay SDK checkout' >&2
@@ -43,7 +60,18 @@ case "$radio" in
     rtl8733bs) radio_suffix=-rtl8733bs ;;
     *) echo 'CARPLAY_RADIO must be aic8800d40 or rtl8733bs' >&2; exit 2 ;;
 esac
-out=${CARPLAY_OUTPUT:-$root/output/d211-carplay$radio_suffix$auth_suffix}
+case "$protocol" in
+    dual) protocol_suffix= ;;
+    carplay) protocol_suffix=-only ;;
+    androidauto)
+        if [[ $CARPLAY_AUTH_PROFILE != hardware || $mode == firmware-private ]]; then
+            echo 'Android Auto has no CarPlay authentication profile' >&2; exit 2
+        fi
+        export CARPLAY_AUTH_PROFILE=none
+        protocol_suffix=-androidauto ;;
+    *) echo 'Expected dual, carplay or androidauto' >&2; exit 2 ;;
+esac
+out=${CARPLAY_OUTPUT:-$root/output/d211-carplay$radio_suffix$auth_suffix$protocol_suffix}
 [[ "$out" = /* ]] || out="$root/$out"
 config=d211_demo128_nand_carplay_${radio}_defconfig
 radio_option=BR2_CARPLAY_RADIO_${radio^^}=y
@@ -82,10 +110,10 @@ else
     mkdir -p "$out"
 fi
 args=("O=$out" "LUBAN_EXTERNAL=$tree")
-if [[ "$radio" == aic8800d40 && -f "$out/.defconfig_file" ]] &&
-   [[ $(<"$out/.defconfig_file") == "$tree/target/configs/d211_demo128_nand_carplay_defconfig" ]]; then
-    printf '%s\n' "$tree/target/configs/$config" >"$out/.defconfig_file"
+if [[ -f $out/.projection-protocol && $(<"$out/.projection-protocol") != "$protocol" ]]; then
+    echo 'Use a separate output directory for each protocol selection' >&2; exit 2
 fi
+printf '%s\n' "$protocol" > "$out/.projection-protocol"
 if [[ -f "$out/.config" ]] && grep -q '^BR2_CARPLAY_RADIO_.*=y$' "$out/.config" &&
    ! grep -qx "$radio_option" "$out/.config"; then
     echo "CarPlay: $out belongs to a different wireless module. Select a separate output directory." >&2
@@ -94,8 +122,24 @@ fi
 if [[ "$mode" == configure || ! -f "$out/.config" || "$tree/target/configs/$config" -nt "$out/.config" ]] ||
    ! grep -qx "$radio_option" "$out/.config"; then
     make "${args[@]}" "$config"
+    if [[ $protocol != dual ]]; then
+        disable=RT_ANDROIDAUTO
+        if [[ $protocol == androidauto ]]; then
+            disable=RT_CARPLAY
+            sed -i '/^BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES=/d; /^BR2_GLOBAL_PATCH_DIR=/d' "$out/.config"
+        fi
+        sed -i "s/^BR2_PACKAGE_${disable}=y$/# BR2_PACKAGE_${disable} is not set/" "$out/.config"
+        make "${args[@]}" olddefconfig
+    fi
 fi
 grep -qx "$radio_option" "$out/.config"
+for component in carplay androidauto; do
+    if grep -qx "BR2_PACKAGE_RT_${component^^}=y" "$out/.config"; then
+        [[ $protocol == dual || $protocol == "$component" ]] || exit 2
+    elif [[ $protocol == dual || $protocol == "$component" ]]; then
+        echo "Missing $component SDK in $out/.config. Run configure with --protocol $protocol" >&2; exit 2
+    fi
+done
 
 refresh_package() {
     local package=$1 fingerprint=$2
@@ -108,14 +152,38 @@ refresh_package() {
     fi
 }
 
+component_inputs() {
+    local name=$1 checkout=$2
+    if [[ $PROJECTION_DEV == 1 ]]; then
+        printf '%s\n' "$checkout"
+        git -C "$checkout" rev-parse HEAD
+        git -C "$checkout" diff --binary HEAD
+        (cd "$checkout" && git ls-files --others --exclude-standard -z | xargs -0 -r sha256sum)
+    else
+        git -C "$tree" rev-parse "HEAD:components/$name"
+    fi
+}
+
 if [[ "$mode" == app || "$mode" == firmware ]]; then
-    app_inputs=$({ printf '%s\n' "$CARPLAY_AUTH_PROFILE";
-        sha256sum "$tree"/scripts/prepare-{component,lvgl} \
-            "$tree"/package/rt-carplay-demo/*.mk "$out/.config"; } | sha256sum)
+    common_inputs=$({ printf '%s\n' "$CARPLAY_AUTH_PROFILE" "$PROJECTION_DEV";
+        component_inputs mbedtls "$tree/components/mbedtls"
+        sha256sum "$tree"/scripts/prepare-component "$tree/external.mk" "$out/.config"; } | sha256sum)
+    cp_inputs=$({ echo "$common_inputs"; component_inputs rt-carplay "${RTCP_SRC:-$tree/components/rt-carplay}"
+        sha256sum "$tree"/package/rt-carplay/*.mk; } | sha256sum)
+    aa_inputs=disabled
+    if [[ $protocol != carplay ]]; then
+        aa_inputs=$({ echo "$common_inputs"; component_inputs rt-androidauto "${RTAA_SRC:-$tree/components/rt-androidauto}"
+            sha256sum "$tree"/package/rt-androidauto/*.mk; } | sha256sum)
+    fi
+    app_inputs=$({ echo "$cp_inputs $aa_inputs"; component_inputs rt-carplay-demo "${PROJECTION_APP_SRC:-$tree/components/rt-carplay-demo}"
+        sha256sum "$tree"/scripts/prepare-lvgl "$tree"/package/rt-carplay-demo/*.mk; } | sha256sum)
+    if [[ $protocol != androidauto ]]; then refresh_package rt-carplay "$cp_inputs"; fi
+    if [[ $protocol != carplay ]]; then refresh_package rt-androidauto "$aa_inputs"; fi
     refresh_package rt-carplay-demo "$app_inputs"
 fi
 if [[ "$mode" == firmware ]]; then
     for package in bluez5_utils hostapd; do
+        if [[ $protocol == androidauto ]]; then break; fi
         patch_inputs=$(sha256sum "$tree"/patches/"$package"/*.patch | sha256sum)
         record="$out/.carplay-$package"
         if [[ ! -f "$record" || $(<"$record") != "$patch_inputs" ]]; then
@@ -144,3 +212,7 @@ case "$mode" in
         printf '%s\n' "$uboot_inputs" > "$out/.carplay-uboot"
         ;;
 esac
+if [[ $mode == app || $mode == firmware ]]; then
+    printf '%s\n' "$cp_inputs" > "$out/.carplay-rt-carplay"
+    printf '%s\n' "$aa_inputs" > "$out/.carplay-rt-androidauto"
+fi

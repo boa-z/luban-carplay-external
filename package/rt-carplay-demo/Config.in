@@ -2,16 +2,11 @@ config BR2_PACKAGE_RT_CARPLAY_DEMO
 	bool "rt-carplay-demo"
 	depends on BR2_TOOLCHAIN_HAS_THREADS
 	depends on BR2_USE_MMU
+	depends on BR2_PACKAGE_RT_CARPLAY || BR2_PACKAGE_RT_ANDROIDAUTO
 	select BR2_PACKAGE_ALSA_LIB
 	select BR2_PACKAGE_LIBUSB
 	select BR2_PACKAGE_AIC_MPP
-	depends on BR2_PACKAGE_BLUEZ5_UTILS
+	depends on !BR2_PACKAGE_RT_CARPLAY || BR2_PACKAGE_BLUEZ5_UTILS
 	help
-	  Build the Linux CarPlay receiver and launcher for the AIC display.
-
-config BR2_PACKAGE_RT_CARPLAY_DEMO_ANDROIDAUTO
-	bool "Android Auto USB and TCP video receiver"
-	depends on BR2_PACKAGE_RT_CARPLAY_DEMO
-	help
-	  Include the foreground Android Auto AOA USB and TCP modes in the shared
-	  receiver. The normal system service starts CarPlay.
+	  Build the selected receivers for the AIC display. CarPlay includes
+	  a service and launcher. Android Auto provides USB and TCP modes.

@@ -19,11 +19,16 @@ def readelf(path, *options):
     return subprocess.check_output(['readelf', *options, path], text=True)
 
 
-def verify_app(target, radio, androidauto):
+def verify_app(target, radio, carplay, androidauto):
     application = target / 'usr/bin/rt-carplay-demo'
     launcher = target / 'usr/bin/carplay-launcher'
     service = target / 'usr/bin/carplayd'
-    for binary in (application, launcher, service):
+    pending = [application]
+    if carplay:
+        pending.extend([launcher, service])
+    else:
+        require(not launcher.exists() and not service.exists(), 'unexpected CarPlay executables')
+    for binary in pending:
         require(os.access(binary, os.X_OK), f'{binary.name} missing or nonexecutable')
         header = readelf(binary, '-h')
         require('ELF64' in header and 'RISC-V' in header and 'double-float ABI' in header,
@@ -46,13 +51,13 @@ def verify_app(target, radio, androidauto):
     else:
         require(not (target / 'usr/bin/carplay-rtk-hciattach').exists(), 'unexpected Realtek attach utility in AIC build')
     require(not (target / 'usr/bin/rtk_hciattach').exists(), 'vendor overlay contains a prebuilt Realtek attach utility')
-    launcher_dynamic = readelf(launcher, '-d')
-    require(re.search(r'\(RPATH\).*?\[\$ORIGIN/\.\./local/lib\]', launcher_dynamic),
-            'the launcher requires the inherited MPP runtime search path')
-    require(all(library not in launcher_dynamic for library in ('libusb', 'libgio', 'libasound')),
-            'the launcher must run without USB, BlueZ and ALSA libraries')
-    require('libmpp' not in readelf(service, '-d'), 'the CarPlay service must run without MPP')
-    pending = [application, launcher, service]
+    if carplay:
+        launcher_dynamic = readelf(launcher, '-d')
+        require(re.search(r'\(RPATH\).*?\[\$ORIGIN/\.\./local/lib\]', launcher_dynamic),
+                'the launcher requires the inherited MPP runtime search path')
+        require(all(library not in launcher_dynamic for library in ('libusb', 'libgio', 'libasound')),
+                'the launcher must run without USB, BlueZ and ALSA libraries')
+        require('libmpp' not in readelf(service, '-d'), 'the CarPlay service must run without MPP')
     for name in runtime:
         binary = target / name
         require(os.access(binary, os.X_OK), f'{name} missing or nonexecutable')
@@ -68,7 +73,8 @@ def verify_app(target, radio, androidauto):
     bluetoothd = (target / 'usr/libexec/bluetooth/bluetoothd').read_bytes()
     for uuid in (b'00000000-deca-fade-deca-deafdecacafe', b'02030302-1d19-415f-86f2-22a2106a0a77',
                  b'2d8d2466-e14d-451c-88bc-7301abea291a', b'ec884348-cd41-40a2-9727-575d50bf1fd3'):
-        require(uuid + b'\0' in bluetoothd, f'Classic inquiry UUID {uuid.decode()} missing from BlueZ')
+        if carplay:
+            require(uuid + b'\0' in bluetoothd, f'Classic inquiry UUID {uuid.decode()} missing from BlueZ')
     inspected = set()
     while pending:
         binary = pending.pop().resolve()
@@ -79,15 +85,18 @@ def verify_app(target, radio, androidauto):
             candidate = next((directory / library for directory in directories if (directory / library).is_file()), None)
             require(candidate, f'{binary.name} needs {library}, missing from rootfs')
             pending.append(candidate)
-    for service in ('etc/init.d/S00-carplay-boot', 'etc/init.d/S10mdev', 'etc/init.d/S20carplay',
-                    'etc/init.d/S39carplay-bt', 'etc/init.d/S41carplay-ethernet', 'usr/libexec/carplay-supervisor',
-                    'usr/libexec/carplay-ap', 'usr/libexec/carplay-boot-mark', 'usr/bin/carplay-boot-report',
+    for service in ('etc/init.d/S20carplay', 'usr/libexec/carplay-supervisor', 'usr/libexec/carplay-ap'):
+        require(os.access(target / service, os.X_OK) == carplay, f'{service} differs from protocol configuration')
+    for service in ('etc/init.d/S00-carplay-boot', 'etc/init.d/S10mdev',
+                    'etc/init.d/S39carplay-bt', 'etc/init.d/S41carplay-ethernet',
+                    'usr/libexec/carplay-boot-mark', 'usr/bin/carplay-boot-report',
                     'sbin/udhcpc'):
         require(os.access(target / service, os.X_OK), f'{service} missing or nonexecutable')
     for script in ('S50telnet', 'S98carplay', 'S99burn-in'):
         require(not (target / 'etc/init.d' / script).exists(), f'vendor {script} startup present')
-    require(b'wait_enabled\0' in (target / 'usr/bin/hostapd_cli').read_bytes(),
-            'hostapd control client must support event-driven AP readiness')
+    if carplay:
+        require(b'wait_enabled\0' in (target / 'usr/bin/hostapd_cli').read_bytes(),
+                'hostapd control client must support event-driven AP readiness')
     inittab = (target / 'etc/inittab').read_text().splitlines()
     remount = '::sysinit:/bin/mount -o remount,rw /'
     startup = '::sysinit:/etc/init.d/rcS'
@@ -147,7 +156,19 @@ def verify_image(path, record):
 output = Path(sys.argv[1])
 images = output / 'images'
 manifest = json.loads((images / 'firmware-manifest.json').read_text())
-androidauto = 'BR2_PACKAGE_RT_CARPLAY_DEMO_ANDROIDAUTO=y' in (output / '.config').read_text().splitlines()
+config = (output / '.config').read_text().splitlines()
+protocols = [name for name in ('carplay', 'androidauto') if f'BR2_PACKAGE_RT_{name.upper()}=y' in config]
+require(protocols and manifest['protocols'] == protocols, 'protocol selection mismatch')
+androidauto = 'androidauto' in protocols
+carplay = 'carplay' in protocols
+for name in ('rt-carplay', 'rt-androidauto', 'rt-carplay-demo'):
+    if name != 'rt-carplay-demo' and name[3:] not in protocols:
+        require(name not in manifest['components'], f'unexpected {name} SDK')
+        continue
+    source_pin = (output / f'build/{name}-custom/source/.source-revision').read_text().strip()
+    pattern = r'[0-9a-f]{40}(-dirty)?' if manifest['source_mode'] == 'worktree' else r'[0-9a-f]{40}'
+    require(re.fullmatch(pattern, source_pin) and manifest['components'][name] == source_pin,
+            f'inconsistent revision for {name}')
 binary = (output / 'target/usr/bin/rt-carplay-demo').read_bytes()
 require((b'androidauto-tcp\x00' in binary) == androidauto,
         'Android Auto TCP entry point differs from product configuration')
@@ -155,30 +176,28 @@ require((b'androidauto-usb\x00' in binary) == androidauto,
         'Android Auto USB entry point differs from product configuration')
 if androidauto:
     require(b'--display\x00' in binary, 'Android Auto board display mode missing from receiver')
-    source_pin = (output / 'build/rt-carplay-demo-custom/rt-androidauto/.source-revision').read_text().strip()
-    require(re.fullmatch(r'[0-9a-f]{40}', source_pin) and manifest['components'].get('rt-androidauto') == source_pin,
-            'Android Auto source revision missing or inconsistent')
-else:
-    require('rt-androidauto' not in manifest['components'], 'unexpected Android Auto component in manifest')
 radio = (output / 'target/usr/share/carplay/radio').read_text().strip()
 require(radio in ('aic8800d40', 'rtl8733bs') and radio == manifest.get('wireless_module'),
         'wireless module differs from the firmware manifest')
 require(f'BR2_CARPLAY_RADIO_{radio.upper()}=y' in (output / '.config').read_text().splitlines(),
         'packaged wireless module differs from the Buildroot configuration')
-require(verify_app(output / 'target', radio, androidauto) == manifest['application_sha256'], 'application hash mismatch')
-require(set(manifest.get('carplay_programs_sha256', {})) == {'carplayd', 'carplay-launcher'},
+require(verify_app(output / 'target', radio, carplay, androidauto) == manifest['application_sha256'], 'application hash mismatch')
+programs = {'carplayd', 'carplay-launcher'} if carplay else set()
+require(set(manifest['carplay_programs_sha256']) == programs,
         'CarPlay service and launcher checksums missing or unexpected')
-for name in ('carplayd', 'carplay-launcher'):
+for name in programs:
     program = output / 'target/usr/bin' / name
     require(hashlib.sha256(program.read_bytes()).hexdigest() == manifest['carplay_programs_sha256'][name],
             f'{name} checksum mismatch')
 profile = (output / 'target/usr/share/carplay/auth-profile').read_text().strip()
-require(profile in ('hardware', 'software') and manifest.get('authentication_profile') == profile,
+require(profile in (('hardware', 'software') if carplay else ('none',)) and manifest.get('authentication_profile') == profile,
         'authentication profile differs from the firmware manifest')
 require(profile == os.environ.get('CARPLAY_AUTH_PROFILE', profile),
         'packaged authentication profile differs from the requested profile')
 caches = output / 'build/rt-carplay-demo-custom/build/CMakeCache.txt'
 cache = caches.read_text().splitlines()
+if carplay:
+    cache += (output / 'build/rt-carplay-custom/build/CMakeCache.txt').read_text().splitlines()
 profile_file = output / 'target/usr/share/carplay/diplay-local.args'
 exported_profile = images / profile_file.name
 embedded_identity = bool(os.environ.get('CARPLAY_PRIVATE_MFI_DIR'))
@@ -215,14 +234,17 @@ if profile == 'software':
         'file': profile_file.name, 'source': lines[0].removeprefix('# Source: '), 'sha256': digest,
     } and f'{digest}  {profile_file.name}' in (images / 'SHA256SUMS').read_text().splitlines(),
             'DiPlay configuration differs between target, artifact, manifest or checksums')
-elif any(line.startswith('CARPLAY_MFI_HARDWARE:BOOL=') for line in cache):
+elif profile == 'hardware':
     require('CARPLAY_MFI_HARDWARE:BOOL=ON' in cache and 'RTCP_MFI_SOFTWARE:BOOL=OFF' in cache,
             'hardware profile must use the I2C provider with software signing disabled')
-if profile == 'hardware':
+if profile != 'software':
     require(not profile_file.exists() and not exported_profile.exists() and 'authentication_configuration' not in manifest,
             'hardware profile contains an unexpected DiPlay configuration')
 kernel_config = (output / 'build/linux-5.10/.config').read_text().splitlines()
-for option in ('IPV6', 'I2C_CHARDEV', 'NET_ARTINCHIP_MAC', 'USB_APPLE_CARPLAY', 'USB_NET_CDC_NCM', 'USB_IPHETH',
+require(('CONFIG_USB_APPLE_CARPLAY=y' in kernel_config) == carplay, 'Apple USB mode differs from product configuration')
+for option in ('USB_NET_CDC_NCM', 'USB_IPHETH') if carplay else ():
+    require(f'CONFIG_{option}=y' in kernel_config, f'kernel CONFIG_{option} must be built in')
+for option in ('IPV6', 'I2C_CHARDEV', 'NET_ARTINCHIP_MAC',
                'BT_HCIUART', 'BT_HCIUART_H4', 'RFKILL_GPIO', 'DEVTMPFS_MOUNT', 'BACKLIGHT_PWM', 'REALTEK_PHY'):
     require(f'CONFIG_{option}=y' in kernel_config, f'kernel CONFIG_{option} must be built in')
 if radio == 'rtl8733bs':

@@ -6,15 +6,32 @@ name=$2
 revision=$3
 destination=$4
 checkout="$tree/components/$name"
-
-if [[ ! -e "$checkout/.git" ]] || ! git -C "$checkout" cat-file -e "$revision^{commit}"; then
-    echo "Missing $name at $revision. Run git submodule update --init." >&2
-    exit 1
-fi
-
 work=$(mktemp -d "${destination}.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
-git -C "$checkout" archive "$revision" | tar -xf - -C "$work"
+if [[ $revision == pin ]]; then
+    revision=$(git -C "$tree" rev-parse "HEAD:components/$name")
+fi
+if [[ $revision == worktree ]]; then
+    case "$name" in
+        rt-carplay) checkout=${RTCP_SRC:-$checkout} ;;
+        rt-androidauto) checkout=${RTAA_SRC:-$checkout} ;;
+        rt-carplay-demo) checkout=${PROJECTION_APP_SRC:-$checkout} ;;
+    esac
+    if [[ ! -e $checkout/.git ]]; then
+        echo "Expected a Git checkout for $name at $checkout" >&2
+        exit 1
+    fi
+    revision=$(git -C "$checkout" rev-parse HEAD)
+    git -C "$checkout" ls-files --cached --others --exclude-standard -z | \
+        rsync -a --ignore-missing-args --from0 --files-from=- "$checkout/" "$work/"
+    if [[ -n $(git -C "$checkout" status --porcelain) ]]; then revision+=-dirty; fi
+else
+    if [[ ! -e "$checkout/.git" ]] || ! git -C "$checkout" cat-file -e "$revision^{commit}"; then
+        echo "Missing $name at $revision. Run git submodule update --init." >&2
+        exit 1
+    fi
+    git -C "$checkout" archive "$revision" | tar -xf - -C "$work"
+fi
 printf '%s\n' "$revision" >"$work/.source-revision"
 mkdir -p "$destination"
-rsync -a --delete --chmod=u=rwX,go=rX "$work/" "$destination/"
+rsync -a --checksum --no-times --delete --chmod=u=rwX,go=rX "$work/" "$destination/"

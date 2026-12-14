@@ -2,6 +2,10 @@
 set -eu
 
 target=$1
+if [ -f "$target/etc/androidauto/client.key" ]; then
+    chmod 0700 "$target/etc/androidauto"
+    chmod 0600 "$target/etc/androidauto/client.key"
+fi
 rm -f "$target/etc/init.d/S50telnet" "$target/etc/init.d/S98carplay" "$target/etc/init.d/S99burn-in"
 rm -f "$target/usr/bin/rtk_hciattach"
 if grep -qx 'BR2_PACKAGE_RT_CARPLAY=y' "${BR2_CONFIG:?}"; then

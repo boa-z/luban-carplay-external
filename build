@@ -5,6 +5,7 @@ export PYTHONDONTWRITEBYTECODE=1
 tree=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 mode=${1:-firmware}
 protocol=${PROJECTION_PROTOCOL:-dual}
+jvc_test_identity=0
 export PROJECTION_DEV=0
 if [[ $mode =~ ^(configure|app|firmware|sdk)$ ]]; then
     if (($#)); then shift; fi
@@ -12,6 +13,7 @@ if [[ $mode =~ ^(configure|app|firmware|sdk)$ ]]; then
         case "$1" in
             --dev) PROJECTION_DEV=1 ;;
             --release) PROJECTION_DEV=0 ;;
+            --jvc-test-identity) jvc_test_identity=1 ;;
             --protocol) protocol=${2:?expected dual, carplay or androidauto}; shift ;;
             *) echo "Unknown option: $1" >&2; exit 2 ;;
         esac
@@ -71,6 +73,13 @@ case "$protocol" in
         protocol_suffix=-androidauto ;;
     *) echo 'Expected dual, carplay or androidauto' >&2; exit 2 ;;
 esac
+if [[ $jvc_test_identity == 1 && ( $mode != firmware || $protocol != androidauto ) ]]; then
+    echo '--jvc-test-identity requires firmware --protocol androidauto' >&2
+    exit 2
+fi
+if [[ $jvc_test_identity == 1 ]]; then
+    protocol_suffix+=-jvc-test
+fi
 out=${CARPLAY_OUTPUT:-$root/output/d211-carplay$radio_suffix$auth_suffix$protocol_suffix}
 [[ "$out" = /* ]] || out="$root/$out"
 config=d211_demo128_nand_carplay_${radio}_defconfig
@@ -132,6 +141,13 @@ if [[ "$mode" == configure || ! -f "$out/.config" || "$tree/target/configs/$conf
         make "${args[@]}" olddefconfig
     fi
 fi
+if [[ $jvc_test_identity == 1 ]]; then
+    overlay='$(BR2_EXTERNAL_CARPLAY_PATH)/board/d211/androidauto-jvc-test-overlay'
+    if ! grep -Fq "$overlay" "$out/.config"; then
+        sed -i "s|^BR2_ROOTFS_OVERLAY=\"\(.*\)\"$|BR2_ROOTFS_OVERLAY=\"\1 $overlay\"|" "$out/.config"
+        make "${args[@]}" olddefconfig
+    fi
+fi
 grep -qx "$radio_option" "$out/.config"
 for component in carplay androidauto; do
     if grep -qx "BR2_PACKAGE_RT_${component^^}=y" "$out/.config"; then
@@ -183,7 +199,6 @@ if [[ "$mode" == app || "$mode" == firmware ]]; then
 fi
 if [[ "$mode" == firmware ]]; then
     for package in bluez5_utils hostapd; do
-        if [[ $protocol == androidauto ]]; then break; fi
         patch_inputs=$(sha256sum "$tree"/patches/"$package"/*.patch | sha256sum)
         record="$out/.carplay-$package"
         if [[ ! -f "$record" || $(<"$record") != "$patch_inputs" ]]; then

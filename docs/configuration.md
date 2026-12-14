@@ -18,6 +18,8 @@
 
 前四个命令支持 `--protocol dual|carplay|androidauto` 和 `--dev` 或 `--release`。`host-test`、`package-linux` 和 `firmware-private` 有自己的参数约定。
 
+要生成包含公开 JVC Kenwood Android Auto 测试身份的专用镜像，执行 `./build firmware --protocol androidauto --jvc-test-identity`。产物位于 `output/d211-carplay-androidauto-jvc-test/images/`。该选项只适用于本地互操作测试；镜像包含公开发布的第三方私钥，不能用于表示其他厂商或作为产品身份。证书来源和限制见 `board/d211/androidauto-jvc-test-overlay/etc/androidauto/README.md`。
+
 ## 选项与环境变量
 
 | 变量 | 默认值 | 影响范围 |

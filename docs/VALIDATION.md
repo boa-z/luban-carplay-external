@@ -2,6 +2,12 @@
 
 以下 CarPlay 服务验收适用于 `dual` 和 `carplay`。Android Auto 的 USB、TCP、无线和视频验收见 [Linux 应用指南](LINUX.md#android-auto-video-receiver)。
 
+## Linux Fusion 视频恢复（本版待上板）
+
+- [ ] 有线、无线各以 `--fps 30` 和 `--fps 60` 运行动态地图至少 30 分钟，共四轮。核对 RTSP 显示参数，记录 `carplayctl status`、串口 `reason`、`session`、`stream`、`decoder` 和实际画面。请求帧率不代表实测帧率。正常运行中不应出现非预期 Dashboard。
+- [ ] 在台架上单独测试慢读：动态画面中执行 `pid=$(cat /var/run/carplay/carplay-launcher.pid); kill -STOP "$pid" && { sleep 1; kill -CONT "$pid"; }`。只暂停 Launcher，不暂停 carplayd。必须看到 `queue-full` 或 `queue-overflow` 才算注入成功；恢复后确认画面更新、无意外 Dashboard、会话未更换，触摸和声音正常。
+- [ ] OEM 图标应返回本地，主动恢复应回到投屏。拔线或断开手机必须回到本地并释放触点；重连后无旧帧。切换至 Android Auto，再切回 CarPlay，核对互斥、音频和触摸。
+
 ## 无线音乐卡顿排查
 
 先用同一部手机、同一首已下载的歌做 USB 和 Wi-Fi 对照。拔掉 USB 后确认串口出现 `RTSP ready on wlan0` 和无线会话，再开始记录。启用无线功能时 USB 仍有优先权。蓝牙用于发现和建立连接，音乐从手机经 Wi-Fi 和 AirPlay RTP 进入 `carplayd`，由 ALSA 线程播放。Launcher 不转发音频。

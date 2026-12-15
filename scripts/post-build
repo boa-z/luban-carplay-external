@@ -5,10 +5,14 @@ target=$1
 rm -f "$target/etc/androidauto/boot-mode"
 if grep -qx 'BR2_PACKAGE_RT_ANDROIDAUTO=y' "${BR2_CONFIG:?}"; then
     install -d -m 0700 "$target/etc/androidauto"
-    case "${ANDROID_AUTO_BOOT:-off}" in
+    default_policy=auto
+    if grep -qx 'BR2_PACKAGE_RT_CARPLAY=y' "$BR2_CONFIG"; then default_policy=off; fi
+    policy=${ANDROID_AUTO_BOOT:-$default_policy}
+    case "$policy" in
         off) ;;
-        wireless|usb) printf '%s standard auto auto auto\n' "$ANDROID_AUTO_BOOT" >"$target/etc/androidauto/boot-mode" ;;
-        *) echo 'ANDROID_AUTO_BOOT must be off, wireless or usb' >&2; exit 2 ;;
+        auto|wireless-first|usb|wireless)
+            printf '%s standard auto auto auto\n' "$policy" >"$target/etc/androidauto/boot-mode" ;;
+        *) echo 'ANDROID_AUTO_BOOT must be auto, wireless-first, usb, wireless or off' >&2; exit 2 ;;
     esac
 else
     rm -f "$target/etc/init.d/S95androidauto" "$target/usr/libexec/androidauto-supervisor"
@@ -67,7 +71,8 @@ else
     radio=aic8800d40
 fi
 printf '%s\n' "$radio" >"$target/usr/share/carplay/radio"
-for application in "$target/usr/bin/rt-carplay-demo" "$target/usr/bin/carplay-launcher"; do
+for application in "$target/usr/bin/rt-carplay-demo" "$target/usr/bin/carplay-launcher" "$target/usr/bin/androidauto-launcher"; do
+    if [ "$application" = "$target/usr/bin/androidauto-launcher" ] && ! grep -qx 'BR2_PACKAGE_RT_ANDROIDAUTO=y' "$BR2_CONFIG"; then continue; fi
     if [ "$profile" = none ] && [ "$application" = "$target/usr/bin/carplay-launcher" ]; then continue; fi
     "$HOST_DIR/bin/patchelf" --remove-rpath "$application"
     "$HOST_DIR/bin/patchelf" --force-rpath --set-rpath '$ORIGIN/../local/lib' "$application"

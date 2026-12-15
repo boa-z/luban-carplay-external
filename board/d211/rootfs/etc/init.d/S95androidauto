@@ -1,15 +1,25 @@
 #!/bin/sh
 set -eu
+umask 077
 
 config=/etc/androidauto
 boot=$config/boot-mode
 pid=/var/run/androidauto.pid
+runtime=/var/run/androidauto
+socket=$runtime/control.sock
 supervisor=/usr/libexec/androidauto-supervisor
 carplay=/etc/init.d/S20carplay
-if [ "${1:-}" != status ] && [ "${1:-}" != pair ]; then
-    mkdir /var/run/projection-start
-    trap 'rmdir /var/run/projection-start' EXIT
+case "${1:-}" in
+    start|restart|stop|enable|disable)
+        mkdir /var/run/projection-start
+        trap 'rmdir /var/run/projection-start' EXIT ;;
+esac
+if [ -L "$runtime" ] || { [ -e "$runtime" ] && { [ ! -d "$runtime" ] || [ ! -O "$runtime" ]; }; }; then
+    echo 'androidauto: unsafe runtime directory' >&2
+    exit 1
 fi
+mkdir -p -m 0700 "$runtime"
+chmod 0700 "$runtime"
 mode=off
 profile=standard
 capture=auto
@@ -17,10 +27,10 @@ playback=auto
 route=auto
 
 validate_settings() {
-    case "$mode" in wireless|usb) ;; *) echo 'androidauto: choose wireless or usb' >&2; exit 2 ;; esac
+    case "$mode" in auto|wireless-first|usb|wireless) ;; *) echo 'androidauto: invalid policy' >&2; exit 2 ;; esac
     case "$profile" in
-        standard) ;;
-        baseline|identity) [ "$capture" = off ] || exit 2 ;;
+        standard|identity) ;;
+        baseline) [ "$capture" = off ] || exit 2 ;;
         mic|compat) case "$capture" in auto|off) exit 2 ;; esac ;;
         *) echo 'androidauto: invalid profile' >&2; exit 2 ;;
     esac
@@ -45,13 +55,13 @@ load_settings() {
 running() {
     [ -s "$pid" ] || return 1
     read -r process <"$pid" || return 1
-    case "$process" in ''|*[!0-9]*) return 1 ;; esac
+    case "$process" in ''|0*|1|*[!0-9]*) return 1 ;; esac
     tr '\000' '\n' 2>/dev/null <"/proc/$process/cmdline" | grep -Fxq "$supervisor"
 }
 
 stop() {
     if ! running; then
-        rm -f "$pid"
+        "$supervisor" --cleanup
         return 0
     fi
     kill -TERM "$process" || return 1
@@ -68,47 +78,22 @@ case "${1:-}" in
 esac
 
 case "${1:-}" in
-    discover)
-        if ! running || [ "$(cat /var/run/androidauto.mode)" != wireless ]; then exit 1; fi
-        set -- /run/aa-ap-*/listening
-        if [ "$#" != 1 ] || [ ! -f "$1" ]; then
-            echo 'androidauto: receiver is not waiting for RFCOMM' >&2
-            exit 1
+    pair|discover|disconnect|connect)
+        if [ "$#" -ne 1 ]; then
+            [ "$1" = connect ] && [ "$#" -eq 2 ] || exit 2
+            case "$2" in auto|usb|wireless|wireless-first) ;; *) exit 2 ;; esac
         fi
-        : >"${1%/*}/discover"
-        echo 'androidauto: requested a new pairing window'
-        exit 0 ;;
-    pair)
-        if ! running || [ "$(cat /var/run/androidauto.mode)" != wireless ]; then
-            echo 'androidauto: wireless service is not running' >&2
-            exit 1
-        fi
-        set -- /run/aa-ap-*/pair-*.pending
-        if [ "$#" != 1 ] || [ ! -f "$1" ]; then
-            echo 'androidauto: expected one pending Bluetooth request' >&2
-            exit 1
-        fi
-        cat "$1"
-        printf '\nCheck phone and request. Approve? (yes/no) '
-        IFS= read -r reply || exit 1
-        if [ "$reply" != yes ]; then reply=no; fi
-        mv "$1" "$1.$reply" || exit 1
-        echo 'androidauto: response submitted, check BlueZ log'
-        exit 0 ;;
+        running || exit 1
+        exec /usr/bin/androidautoctl --socket "$socket" "$@" ;;
     status)
         echo "androidauto: boot=$mode profile=$profile capture=$capture playback=$playback route=$route"
         if running; then
-            load_settings /var/run/androidauto.settings
-            echo "androidauto: running pid=$process mode=$mode profile=$profile capture=$capture playback=$playback route=$route"
-            [ ! -f /var/run/androidauto.state ] || cat /var/run/androidauto.state
-            if [ -S /var/run/androidauto/status.sock ]; then
-                /usr/bin/aa-status /var/run/androidauto/status.sock || echo 'androidauto: snapshot unavailable'
-            fi
-        else
-            echo 'androidauto: stopped'
-            exit 3
+            load_settings "$runtime/settings"
+            echo "androidauto: running pid=$process policy=$mode profile=$profile capture=$capture playback=$playback route=$route"
+            exec /usr/bin/androidautoctl --socket "$socket" status
         fi
-        exit 0 ;;
+        echo 'androidauto: stopped'
+        exit 3 ;;
     disable)
         stop
         rm -f "$boot"
@@ -121,9 +106,9 @@ case "${1:-}" in
         if running; then exit 0; fi
         if [ "$mode" = off ] && [ $# -eq 1 ]; then exit 0; fi ;;
     restart)
-        if running; then load_settings /var/run/androidauto.settings; fi ;;
-    enable) mode=wireless ;;
-    *) echo "Usage: $0 {enable|start|restart} [wireless|usb] [standard|baseline|identity|mic|compat] [capture-pcm] [playback-pcm] [usb-route] | discover | pair | stop | status | disable" >&2; exit 2 ;;
+        if running; then load_settings "$runtime/settings"; fi ;;
+    enable) mode=auto ;;
+    *) echo "Usage: $0 {enable|start|restart} [auto|wireless-first|usb|wireless] [standard|identity|baseline|mic|compat] [capture-pcm] [playback-pcm] [usb-route] | discover | pair | connect [auto|usb|wireless|wireless-first] | disconnect | stop | status | disable" >&2; exit 2 ;;
 esac
 
 mode=${2:-$mode}
@@ -131,8 +116,8 @@ mode=${2:-$mode}
 if [ "$#" -ge 3 ]; then
     profile=$3
     case "$profile" in
-        baseline|identity) capture=off ;;
-        standard) capture=auto ;;
+        baseline) capture=off ;;
+        standard|identity) capture=auto ;;
         mic|compat) capture=default ;;
     esac
 fi
@@ -140,6 +125,10 @@ capture=${4:-$capture}
 playback=${5:-$playback}
 route=${6:-$route}
 validate_settings
+for app in androidautod androidauto-launcher androidautoctl; do
+    if [ "$app" = androidauto-launcher ] && [ -e "$config/no-launcher" ]; then continue; fi
+    [ -x "/usr/bin/$app" ] || { echo "androidauto: missing $app" >&2; exit 1; }
+done
 for file in client.crt client.key gal-root.pem; do
     if [ ! -s "$config/$file" ] || [ ! -r "$config/$file" ]; then
         echo "androidauto: missing or unreadable $config/$file" >&2
@@ -154,11 +143,12 @@ stop
 if [ -x "$carplay" ]; then "$carplay" stop; fi
 start-stop-daemon -S -q -b -m -p "$pid" -x /bin/sh -- "$supervisor" "$mode" "$profile" "$capture" "$playback" "$route"
 for attempt in 1 2 3 4 5; do
-    if running && [ -s /var/run/androidauto.mode ]; then
+    if running && [ -s "$runtime/settings" ]; then
         echo "androidauto: $mode supervisor started pid=$process"
         exit 0
     fi
     sleep 1
 done
+stop
 echo 'androidauto: supervisor failed to start' >&2
 exit 1

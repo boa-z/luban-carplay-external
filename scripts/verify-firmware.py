@@ -24,6 +24,11 @@ def verify_app(target, radio, carplay, androidauto):
     launcher = target / 'usr/bin/carplay-launcher'
     service = target / 'usr/bin/carplayd'
     pending = [application]
+    aa_apps = [target / 'usr/bin' / name for name in ('androidautod', 'androidauto-launcher', 'androidautoctl')]
+    if androidauto:
+        pending.extend(aa_apps)
+    else:
+        require(not any(binary.exists() for binary in aa_apps), 'unexpected Android Auto executables')
     if carplay:
         pending.extend([launcher, service])
     else:
@@ -36,6 +41,11 @@ def verify_app(target, radio, carplay, androidauto):
         interpreter = re.search(r'Requesting program interpreter: /([^\]]+)', readelf(binary, '-l'))
         require(interpreter and (target / interpreter.group(1)).is_file(), f'{binary.name} target ELF interpreter missing')
     if androidauto:
+        aa_dynamic = readelf(aa_apps[1], '-d')
+        require(re.search(r'\(RPATH\).*?\[\$ORIGIN/\.\./local/lib\]', aa_dynamic), 'Android Auto launcher MPP path missing')
+        require(all(name not in aa_dynamic for name in ('libusb', 'libgio', 'libasound', 'librtaa', 'libmbed')),
+                'Android Auto launcher must be independent of transport, audio and protocol libraries')
+        require('libmpp' not in readelf(aa_apps[0], '-d'), 'androidautod must run without MPP')
         require(re.search(r'\(RPATH\).*?\[\$ORIGIN/\.\./local/lib\]', readelf(application, '-d')),
                 'Android Auto display requires the inherited MPP runtime search path')
         require((target / 'etc/dbus-1/system.d/bluealsa.conf').is_file(), 'BlueALSA D-Bus policy missing')
@@ -91,11 +101,11 @@ def verify_app(target, radio, carplay, androidauto):
     for service in ('etc/init.d/S95androidauto', 'usr/libexec/androidauto-supervisor'):
         require(os.access(target / service, os.X_OK) == androidauto, f'{service} differs from protocol configuration')
     boot = target / 'etc/androidauto/boot-mode'
-    expected = os.environ.get('ANDROID_AUTO_BOOT') or 'off'
-    if expected == 'off':
+    expected = os.environ.get('ANDROID_AUTO_BOOT') or ('off' if carplay else 'auto')
+    if not androidauto or expected == 'off':
         require(not os.path.lexists(boot), 'unexpected Android Auto boot settings')
     else:
-        require(androidauto and expected in ('wireless', 'usb') and boot.is_file() and
+        require(expected in ('auto', 'wireless-first', 'wireless', 'usb') and boot.is_file() and
                 boot.read_bytes() == f'{expected} standard auto auto auto\n'.encode(),
                 'invalid Android Auto boot settings')
     for service in ('etc/init.d/S20carplay', 'usr/libexec/carplay-supervisor', 'usr/libexec/carplay-ap'):

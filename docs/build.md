@@ -30,9 +30,9 @@ env -u CARPLAY_OUTPUT JOBS=8 ./carplay/build firmware
 | --- | --- | --- |
 | `./carplay/build firmware --protocol dual` | `output/d211-carplay` | 默认自启 CarPlay，可改为 Android Auto 无线或 USB 服务 |
 | `./carplay/build firmware --protocol carplay` | `output/d211-carplay-only` | 仅 CarPlay 服务和 Launcher，另有调试程序 |
-| `./carplay/build firmware --protocol androidauto` | `output/d211-carplay-androidauto` | 安装 Android Auto 服务，默认手动启动，支持无线或 USB 自启 |
+| `./carplay/build firmware --protocol androidauto` | `output/d211-carplay-androidauto` | 默认启动 Android Auto，同时等待 USB 和无线 |
 
-Android Auto 单协议镜像不加载 Apple USB 枚举扩展，也不需要 MFi 配置。构建含 Android Auto 的固件时，`ANDROID_AUTO_BOOT` 可设为 `wireless`、`usb` 或 `off`（默认）。例如 `ANDROID_AUTO_BOOT=wireless ./carplay/build firmware --protocol dual` 在首次启动时由 Android Auto 接管投屏。选择自启不会提供 TLS 身份，缺失时服务停止并在串口提示。部署后也可在板端切换并保存选择，见 [服务管理](LINUX.md#android-auto-服务)。
+Android Auto 单协议镜像不加载 Apple USB 枚举扩展，也不需要 MFi 配置。`ANDROID_AUTO_BOOT` 可设为 `auto`、`wireless-first`、`wireless`、`usb` 或 `off`。例如 `ANDROID_AUTO_BOOT=auto ./carplay/build firmware --protocol dual` 在首次启动时由 Android Auto 接管投屏。选择自启不会提供 TLS 身份，缺失时服务停止并在串口提示。部署后也可在板端切换并保存选择，见 [服务管理](LINUX.md#android-auto-服务)。
 
 ```sh
 ./carplay/build app --protocol dual --dev

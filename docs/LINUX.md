@@ -56,59 +56,36 @@ ctest --test-dir output/native --output-on-failure
 ```
 ## Android Auto 服务
 
-含 Android Auto 的 D213 Linux 固件安装 `/etc/init.d/S95androidauto`。双协议默认启动 CarPlay，单协议默认等待手动启动。首次使用请核对 `date -u`，在 `/etc/androidauto/` 部署获授权的 `client.crt`、`client.key` 和 `gal-root.pem`。目录权限 `0700`，私钥由 root 持有且权限 `0600`。服务固定使用 `android-auto-ca` 严格验证和本地屏幕。
+Android Auto 单协议固件默认自启 `androidautod`。双协议固件保留 CarPlay 自启，执行 `/etc/init.d/S95androidauto enable` 可切换。首次使用请核对 `date -u`，在 `/etc/androidauto/` 部署获授权的 `client.crt`、`client.key` 和 `gal-root.pem`。目录权限 `0700`，私钥由 root 持有且权限 `0600`。缺少凭据时服务启动失败，补齐后执行 `enable`。守护进程使用 `android-auto-ca` 严格验证。无线默认使用 `wlan0`、信道 36，请确认当地允许使用。创建 `/etc/androidauto/no-hfp` 可关闭 HFP，创建 `/etc/androidauto/no-launcher` 可只运行后台服务并接入第三方 HMI。修改标记后重启服务。
 
 ```sh
-/etc/init.d/S95androidauto enable wireless standard auto auto auto
+/etc/init.d/S95androidauto enable
 /etc/init.d/S95androidauto status
+/etc/init.d/S95androidauto restart wireless-first identity auto auto auto
+/etc/init.d/S95androidauto disconnect
+/etc/init.d/S95androidauto connect usb
 ```
 
-`enable` 停止 CarPlay、启动 Android Auto，并在 `/etc/androidauto/boot-mode` 保存一行五项：传输、配置、采集 PCM、播放 PCM、USB 路由。旧的单字段文件无效，重新执行 `enable`。`standard auto` 探测默认采集设备，无法打开或直接为 ALSA null 时不声明麦克风。仅在获准采集的产品使用；禁止采集时执行 `enable wireless standard off`。播放可选 `auto`、`off` 或具体 PCM。路由可选 `auto` 或 `1-1` 等物理路径。构建变量 `ANDROID_AUTO_BOOT=wireless` 或 `usb` 预选 `standard auto auto auto`，默认 `off`。
+`enable` 停止 CarPlay、启动 Android Auto，并在 `/etc/androidauto/boot-mode` 保存一行五项，依次为策略、配置、采集 PCM、播放 PCM、USB 路由。无参数时写入 `auto standard auto auto auto`。旧的单字段文件需重新执行 `enable`。构建变量 `ANDROID_AUTO_BOOT` 可选 `auto`、`wireless-first`、`usb` 或 `wireless`，设为 `off` 可取消自启。`auto` 同时等待两种传输，同轮就绪优先 USB。`wireless-first` 反转优先级。已建立的会话保持到断开。
 
-### 首次 ChannelOpen 对照
+`standard` 使用默认发现响应，`identity` 通过 `--discovery-info` 补充设备描述，TLS 身份保持不变。采集和播放可选 `auto`、`off` 或具体 PCM（如 `plughw:0,0`）。仅在获准时启用采集，禁止采集时执行 `enable auto standard off`。USB 路由可选 `auto` 或 `1-1` 等物理路径。兼容诊断配置 `baseline` 关闭采集，`mic` 和 `compat` 默认使用 `default` 采集，`compat` 同时补充设备描述。
 
-在 Redmi Note 8 上，[实机验证](VALIDATION.md#支持矩阵)通过的配置包括 `mic default` 和 `compat`。以下为诊断配置，按接入方式选择一条重启命令。临时切换不改变开机选择。
-
-```sh
-date -u
-cat /proc/asound/pcm
-/etc/init.d/S95androidauto restart wireless mic default
-/etc/init.d/S95androidauto restart usb mic default
-/etc/init.d/S95androidauto status
-```
-
-| 配置 | 发现响应 | 采集 |
-|---|---|---|
-| `baseline` | 原字段 | 关闭 |
-| `mic` | 原字段加通道 8 | 开启 |
-| `compat` | 补齐描述字段并加通道 8 | 开启 |
-| `identity` | 仅补齐描述字段 | 关闭 |
-
-`identity` 和 `compat` 使用开发板测试描述 `Development board`、`2026`、`Luban-Lab-01`、`dev`，明确声明语音识别期间不支持本地媒体播放。它们不改变 TLS 身份。仅在允许采集时指定 `mic` 或 `compat`。`default` 可换为板上实际的 ALSA 采集 PCM，例如 `plughw:0,0`。设备打开成功才会看到 `mic=8`，收到手机请求后才启动采集。打开失败会打印 `could not open capture device`，可用 `restart wireless baseline` 恢复。不要用空设备冒充麦克风。
-
-服务自动重试和无参数 `restart` 沿用当前设置；开机使用持久设置。`Connected` 只表示本地已发出响应。`status` 同时显示重试次数、上次退出码；会话运行期间可执行 `aa-status /var/run/androidauto/status.sock` 查看协商版本、通道掩码和流量计数。TCP 的 `recv-eof` 表示流结束，`ECONNRESET` 表示连接复位，对齐手机日志后再判断原因。
-
-正常停止时已连接的接收器尝试发送 Shutdown。仅 USB 服务在已进入 AOA、认领成功且第一笔版本请求连续两次超时、零字节、路由/地址/PID 相同时尝试一次设备级 reset，随后关闭并重新发现。不重置控制器。若仍提示 `stale AOA persists`，物理拔插并记录前后地址。该恢复路径尚待实机验证。
+`androidauto-supervisor` 分别启动和监控 `androidautod` 与 `androidauto-launcher`，只重启退出的进程。会话连接、断开和重试由 `androidautod` 处理。控制接口为 `/var/run/androidauto/control.sock`，运行目录权限为 `0700`。
 
 | 同一脚本的参数 | 行为 |
 |---|---|
-| `start wireless` 或 `start usb` | 服务停止时临时启动，不改变开机选择 |
-| `stop` | 停止接收器并释放资源，保留开机选择 |
-| `pair` | 从当前串口查看待确认的设备和请求，核对后输入 `yes`，其他输入拒绝 |
-| `discover` | 保持热点、DHCP 和 RFCOMM 监听，重新开放 120 秒蓝牙配对窗口 |
+| `start auto` 或 `start usb` | 服务停止时临时启动，不改变开机选择 |
+| `stop` | 停止两个进程并释放资源，保留开机选择 |
+| `status` | 查看开机设置、当前设置和守护进程报告的状态 |
+| `pair` | 查看待确认的设备和请求，核对手机上的数字和授权内容，交互输入 `yes` 或 `no` |
+| `discover` | 请求开放蓝牙发现窗口 |
+| `connect [auto\|usb\|wireless\|wireless-first]` | 空闲时恢复自动连接，保留开机设置 |
+| `disconnect` | 断开当前会话并暂停重连，服务继续运行 |
 | `start` | 按已保存的 Android Auto 模式启动，未启用时跳过 |
 | `restart` 或 `restart usb` | 重启当前模式或临时切换模式 |
 | `disable` | 停止并清除自启选择，双协议系统立即恢复 CarPlay |
 
-无线服务使用 `wlan0`、信道 36 和 `hci0`。请在当地允许使用该信道时启用。看到 `AA hci0 UUID verified` 后，在手机蓝牙列表选择 `Luban-AA`。无线服务启用 `--listen`，120 秒后关闭新配对和可发现状态，已配对手机仍可连接。若要添加手机，执行 `/etc/init.d/S95androidauto discover`。投屏退出、WPP 失败或依赖进程退出后，守护进程仍会清理并重新启动接收器，重试间隔上限 8 秒。
-
-服务默认通过 `--hfp` 启动 BlueALSA 3.1.0 的 `hfp-hf`，车机提供 Hands-Free（111E），手机提供 Audio Gateway（111F）。`AA hci0 HFP HF UUID 111e verified` 只证明本地发布成功。手机连接时分别确认 HFP 和 Android Auto 的授权请求。`AA BlueALSA HFP PCM update` 表示收到音频参数变化，`AA BlueZ RFCOMM NewConnection` 表示 BlueZ 将 Android Auto 连接交给接收器。只有 `AA BlueZ paired RFCOMM accepted` 才表明通过车机配对及加密检查。当前未接入 SCO 通话音频路由，测试时请勿依赖车机接听电话。
-
-对照测试可执行 `touch /etc/androidauto/no-hfp` 后 `/etc/init.d/S95androidauto restart wireless compat`。删除此文件并用相同命令重启服务恢复 HFP。
-
-手机和车机分别确认。若触屏不可用，看到 `RequestConfirmation` 后在同一串口执行 `/etc/init.d/S95androidauto pair`，核对设备和手机上的六位数字后输入小写 `yes` 并回车。若随后出现 `AuthorizeService`，再次执行 `pair` 并核对服务请求。每个请求从 BlueZ 发起时起限时 20 秒，串口和触屏任选一个。命令不会延长期限或批准下一次请求。查看 `AA BlueZ request confirmed (serial)` 确认处理结果。`declined (timeout)` 表示超时，`declined (Cancel)` 表示 BlueZ 取消请求。
-
-`status` 报告开机选择、守护进程、传输方式和当前配置。默认日志保留连接阶段、TLS 结果、视频通道、首包和错误。需要逐帧诊断时执行 `AA_TRACE=1 /etc/init.d/S95androidauto restart wireless compat`。复测前用不带环境变量的相同重启命令关闭跟踪。要运行下方前台诊断命令，先停止当前投屏服务。
+也可直接运行 `androidautoctl status` 或 `androidautoctl watch`，详见 [C Client 与命令行](../components/rt-carplay-demo/docs/zh-CN/aa-status.md)。每次配对请求都需单独确认。运行下方前台诊断命令前，请先执行 `/etc/init.d/S95androidauto stop`，双协议系统还需确认 CarPlay 已停止。诊断结束后用 `start` 恢复已启用的服务。
 
 ## Android Auto video receiver
 
@@ -128,7 +105,7 @@ cat /proc/asound/pcm
 
 For wired operation, use `/etc/init.d/S95androidauto restart usb compat` with an authorized capture device. Check the AOA route, TLS verification and video ChannelOpen. An occasional empty USB read timeout during discovery is normal. Use `lsusb -t` to identify the route if several phones are attached. The foreground command accepts a physical route in place of `auto`.
 
-Both D213 radio defconfigs enable `BR2_PACKAGE_RT_CARPLAY` and `BR2_PACKAGE_RT_ANDROIDAUTO`. Use `./build firmware --protocol androidauto` for a foreground USB/TCP/wireless receiver without the CarPlay service or `--protocol carplay` for CarPlay alone. The default `dual` build shares one TLS implementation and starts the CarPlay service. Stop that service before starting the Android Auto receiver.
+Use `./build firmware --protocol androidauto` for the standalone daemon and launcher. The `dual` build starts CarPlay by default. Select Android Auto with `/etc/init.d/S95androidauto enable` or build with `ANDROID_AUTO_BOOT=auto`.
 
 ### D213 无线启动与验收
 

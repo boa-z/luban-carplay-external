@@ -58,7 +58,24 @@ Linux 打包测试和 D213 `scripts/test-d213-carplay` 覆盖 PCM 短写、无�
 
 ## 支持矩阵
 
-### D213 Linux Android Auto 实机验收，2026-12-15
+### D213 Linux Android Auto 后台服务待验收
+
+先核对 `date -u` 和 `hwclock -r`，准备授权证书及可用的播放、采集设备。此前的 USB 和无线投屏记录仅覆盖旧接收程序。下列项目需在新镜像上重测。
+
+```sh
+/etc/init.d/S95androidauto enable auto standard auto auto auto
+/etc/init.d/S95androidauto status
+cat /var/run/androidauto/androidautod.pid
+androidautoctl discover
+androidautoctl pair
+androidautoctl status
+```
+
+- [ ] 无手机等待超过 120 秒，守护进程 PID 保持不变。手机选择 `Luban-AA`，配对码、HFP 和 Android Auto 授权逐项核对，按实际提示执行 `pair`。测试拒绝、超时、重新发现。
+- [ ] 分别验证无线 WPP、TCP 和关闭 ADB 的 USB MTP、AOA 重枚举。两条路径都应看到 TLS 验证成功、视频通道打开、`phase_name` 为 `projecting`、画面可见且触摸准确。检查真实麦克风、音乐、导航、电话状态和静音。
+- [ ] 无线投屏时插入 USB，原会话保持。执行 `androidautoctl disconnect`，等到 `paused` 后执行 `androidautoctl connect usb`。再次断开并用 `androidautoctl connect auto` 恢复竞争。检查新 generation、旧触点和旧媒体清理。
+- [ ] 播放中执行 `kill -TERM "$(cat /var/run/androidauto/androidauto-launcher.pid)"`，确认只重启界面，守护进程 PID 与会话 generation 不变，画面可重新解码，触摸恢复。执行 `androidautoctl keyframe` 后检查实际 IDR 和画面。
+- [ ] 反复拔插、关闭手机 Wi-Fi、结束投屏、重启服务，检查 AP、DHCP、BlueALSA 无残留实例，声卡可重新打开。重启板卡确认策略和 PCM 保存。双协议系统最后可执行 `/etc/init.d/S95androidauto disable` 回到 CarPlay。
 
 ### SDK Host 回归与覆盖率
 

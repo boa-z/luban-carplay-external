@@ -1,85 +1,82 @@
 #!/bin/sh
 set -eu
-exec </dev/null >/dev/console 2>&1
-
-child=
-cleanup() {
-    if [ -n "$child" ]; then
-        kill -TERM "$child" 2>/dev/null || :
-        wait "$child" || :
-    fi
-    rm -f /var/run/androidauto.mode /var/run/androidauto.settings /var/run/androidauto.state /var/run/androidauto.retry /var/run/androidauto.pid
-}
-trap cleanup EXIT
-trap 'exit 0' INT TERM
-
-mode=$1
+umask 077
 runtime=/var/run/androidauto
-mkdir -p -m 0700 "$runtime"
-export RTAA_STATUS_SOCKET=$runtime/status.sock
-profile=$2
-capture=$3
-playback=$4
-route=$5
-case "$mode" in
-    wireless) set -- androidauto-wireless wlan0 ;;
-    usb) set -- androidauto-usb "$route" ;;
-    *) exit 2 ;;
-esac
-set -- "$@" /etc/androidauto/client.crt /etc/androidauto/client.key /etc/androidauto/gal-root.pem - --trust android-auto-ca --display
-if [ "$mode" = wireless ]; then
-    set -- "$@" --channel 36 --pair-display --listen
-    if [ ! -e /etc/androidauto/no-hfp ]; then set -- "$@" --hfp; fi
+socket=$runtime/control.sock
+daemon=
+launcher=
+stopping=0
+
+alive() {
+    [ -n "$1" ] && kill -0 "$1" 2>/dev/null || return 1
+    read -r child_stat 2>/dev/null <"/proc/$1/stat" || return 1
+    case "${child_stat##*) }" in 'Z '*) return 1 ;; esac
+}
+
+cleanup() {
+    trap '' INT TERM HUP
+    for child in "$launcher" "$daemon"; do
+        if alive "$child"; then kill -TERM "$child" 2>/dev/null || :; fi
+    done
+    for attempt in 1 2 3 4 5; do
+        if ! alive "$launcher" && ! alive "$daemon"; then break; fi
+        sleep 1
+    done
+    for child in "$launcher" "$daemon"; do
+        [ -n "$child" ] || continue
+        if alive "$child"; then kill -KILL "$child" 2>/dev/null || :; fi
+        wait "$child" 2>/dev/null || :
+    done
+    rm -f "$socket" "$runtime/settings" "$runtime/androidautod.pid" "$runtime/androidauto-launcher.pid"
+    rm -f /var/run/androidauto.pid
+}
+
+previous_child() {
+    [ -s "$runtime/$1.pid" ] || return 0
+    read -r previous <"$runtime/$1.pid" || return 0
+    case "$previous" in ''|0*|1|*[!0-9]*) return 0 ;; esac
+    if alive "$previous" && tr '\000' '\n' <"/proc/$previous/cmdline" | grep -Fxq "/usr/bin/$1"; then
+        echo "$previous"
+    fi
+}
+
+if [ "$1" = --cleanup ]; then
+    daemon=$(previous_child androidautod)
+    launcher=$(previous_child androidauto-launcher)
+    cleanup
+    exit 0
 fi
+
+trap cleanup EXIT
+trap 'stopping=1' INT TERM HUP
+exec </dev/null >/dev/console 2>&1
+settings="$1 $2 $3 $4 $5"
+profile=$2
+set -- --policy "$1" --capture "$3" --playback "$4" --route "$5" --socket "$socket"
 case "$profile" in
     standard|baseline|mic) ;;
     identity|compat) set -- "$@" --discovery-info ;;
     *) exit 2 ;;
 esac
-if [ "$capture" != off ]; then set -- "$@" --capture "$capture"; fi
-if [ "$playback" != auto ]; then set -- "$@" --playback "$playback"; fi
-printf '%s %s %s %s %s\n' "$mode" "$profile" "$capture" "$playback" "$route" >/var/run/androidauto.settings
-echo "$mode" >/var/run/androidauto.mode
-delay=1
-attempt=0
-result=0
-unset AA_USB_RECOVER AA_USB_RETRY_FILE
-if [ "$mode" = usb ]; then
-    export AA_USB_RECOVER=0 AA_USB_RETRY_FILE=/var/run/androidauto.retry
-fi
-rm -f /var/run/androidauto.retry
-state() {
-    echo "androidauto: state=$1 attempts=$attempt last_exit=$result retry_delay=$2" >/var/run/androidauto.state.new
-    mv /var/run/androidauto.state.new /var/run/androidauto.state
-}
-while :; do
-    attempt=$((attempt + 1))
-    state receiver 0
-    rm -f "$RTAA_STATUS_SOCKET"
-    echo "androidauto: starting $mode receiver profile=$profile"
-    /usr/bin/rt-carplay-demo "$@" &
-    child=$!
-    result=0
-    wait "$child" || result=$?
-    child=
-    if [ "$result" = 2 ]; then
-        echo 'androidauto: configuration rejected, stopping' >&2
-        exit 2
+if [ -e /etc/androidauto/no-hfp ]; then set -- "$@" --no-hfp; fi
+
+while [ "$stopping" = 0 ]; do
+    if ! alive "$daemon"; then
+        if [ -n "$daemon" ]; then wait "$daemon" || echo "androidautod exited rc=$?"; fi
+        rm -f "$socket"
+        /usr/bin/androidautod "$@" &
+        daemon=$!
+        echo "$daemon" >"$runtime/androidautod.pid"
     fi
-    if [ "$result" = 0 ]; then delay=1; fi
-    if [ "$mode" = usb ]; then
-        case "$result" in
-            0) AA_USB_RECOVER=0; rm -f "$AA_USB_RETRY_FILE" ;;
-            3) AA_USB_RECOVER=1 ;;
-            4) AA_USB_RECOVER=spent ;;
-            *) if [ "$AA_USB_RECOVER" = 1 ]; then AA_USB_RECOVER=spent; fi ;;
-        esac
+    if [ ! -e /etc/androidauto/no-launcher ] && ! alive "$launcher"; then
+        if [ -n "$launcher" ]; then wait "$launcher" || echo "androidauto-launcher exited rc=$?"; fi
+        /usr/bin/androidauto-launcher --socket "$socket" &
+        launcher=$!
+        echo "$launcher" >"$runtime/androidauto-launcher.pid"
     fi
-    state backoff "$delay"
-    echo "androidauto: receiver exited rc=$result, retry in ${delay}s"
-    sleep "$delay" &
-    child=$!
-    wait "$child" || :
-    child=
-    if [ "$delay" -lt 8 ]; then delay=$((delay * 2)); fi
+    if [ -n "$settings" ]; then
+        echo "$settings" >"$runtime/settings"
+        settings=
+    fi
+    sleep 1
 done

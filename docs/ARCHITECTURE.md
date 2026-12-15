@@ -1,6 +1,19 @@
 # D213 CarPlay 启动与进程架构
 
-含 CarPlay 的固件默认通过 `S20carplay` 启动 `carplay-supervisor`，由它分别启动 `carplayd` 和 `carplay-launcher`。选定 Android Auto 自启后，`S20carplay` 跳过启动，蓝牙初始化后 `S95androidauto` 启动 `androidauto-supervisor`。它管理现有接收器进程的退出和重连，接收、触摸配对、显示和输入共享主线程。仅选择 Android Auto 时不安装 CarPlay 服务和独立 Launcher。见 [服务管理](LINUX.md#android-auto-服务)。
+含 CarPlay 的固件默认通过 `S20carplay` 启动 `carplay-supervisor`，由它分别启动 `carplayd` 和 `carplay-launcher`。选定 Android Auto 自启后，`S20carplay` 跳过启动，蓝牙初始化后 `S95androidauto` 启动 `androidauto-supervisor`。它只监护 `androidautod` 和可选的 `androidauto-launcher`。见 [服务管理](LINUX.md#android-auto-服务)。
+
+```mermaid
+flowchart LR
+    USB[USB / AOA] --> CM[Connection Manager]
+    BT[BlueZ / WPP / AP / TCP] --> CM
+    CM -->|rtaa_transport| Receiver[androidautod / Receiver]
+    Receiver --> ALSA
+    Receiver <-->|IPC v2| Client[libandroidauto-client]
+    Client --> UI[androidauto-launcher / MPP / LVGL]
+    Client --> CLI[androidautoctl / 第三方 HMI]
+```
+
+USB 和无线工作线程各自持有候选连接。主循环仲裁后取消另一候选，单独持有 Receiver，串行处理协议、控制命令和媒体回调。无线线程在会话期间监测 AP 子进程。结束时先释放输入、关闭协议和传输、清理音频，再归还连接管理器。连接和退出均改变 generation。慢视频订阅者断开后可重新订阅，服务保持运行。配对确认还需匹配未过期的一次性请求标识。
 
 ## 开机顺序
 

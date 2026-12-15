@@ -7,6 +7,7 @@ test_dir=$(cd -- "$1" && pwd -P)
 jobs=$2
 exec 9>"$test_dir/.lock"
 flock 9
+python3 "$tree/scripts/test-androidauto-service.py"
 for component in mbedtls rt-carplay rt-carplay-demo rt-androidauto; do
     revision=$(git -C "$tree" rev-parse "HEAD:components/$component")
     "$tree/scripts/prepare-component" "$tree" "$component" "$revision" "$test_dir/$component"

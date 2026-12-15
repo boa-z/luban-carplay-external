@@ -1,3 +1,5 @@
+import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -5,12 +7,52 @@ import signal
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 
 
 overlay = Path(__file__).resolve().parents[1] / 'board/d211/rootfs'
 services = ('etc/init.d/S95androidauto', 'usr/libexec/androidauto-supervisor')
+shared = ('usr/libexec/projection-process', 'usr/libexec/projection-service')
+switch = 'usr/libexec/projection-switch'
+carplay_services = ('etc/init.d/S20carplay', 'usr/libexec/carplay-supervisor')
+
+
+def check_packages(root):
+    target = root / 'target'
+    images = root / 'images'
+    images.mkdir(parents=True)
+    shutil.copytree(overlay, target)
+    for protocol in ('carplay', 'androidauto'):
+        for suffix in ('d', '-launcher', 'ctl'):
+            program = target / 'usr/bin' / (protocol + suffix)
+            program.write_text(program.name)
+            program.chmod(0o755)
+    shutil.copy(target / 'usr/bin/carplayd', target / 'usr/bin/rt-carplay-demo')
+    (target / 'etc/androidauto').mkdir()
+    (target / 'etc/androidauto/client.key').write_text('fixture')
+
+    def digest(name):
+        return hashlib.sha256((target / 'usr/bin' / name).read_bytes()).hexdigest()
+
+    for protocols in (('carplay',), ('androidauto',), ('carplay', 'androidauto')):
+        (root / '.config').write_text(''.join(f'BR2_PACKAGE_RT_{name.upper()}=y\n' for name in protocols))
+        programs = ('carplayd', 'carplay-launcher', 'carplayctl') if 'carplay' in protocols else ()
+        manifest = {'application_sha256': digest('rt-carplay-demo'),
+                    'carplay_programs_sha256': {name: digest(name) for name in programs}}
+        (images / 'firmware-manifest.json').write_text(json.dumps(manifest))
+        package = root / '-'.join(protocols)
+        subprocess.run([Path(__file__).with_name('package-d213-app'), root, package], check=True)
+        with tarfile.open(next(package.glob('*.tar.gz'))) as archive:
+            names = set(archive.getnames())
+            assert set(shared) <= names and (switch in names) == (len(protocols) == 2)
+            assert not any(name.startswith('etc/androidauto/') for name in names)
+            for protocol, paths in (('carplay', carplay_services), ('androidauto', services)):
+                for path in (*paths, f'usr/bin/{protocol}ctl', f'usr/bin/{protocol}d', f'usr/bin/{protocol}-launcher'):
+                    assert (path in names) == (protocol in protocols), path
+                    if path in names:
+                        assert archive.getmember(path).mode & 0o111
 
 
 def check_boot(root):
@@ -18,7 +60,7 @@ def check_boot(root):
     config.write_text('BR2_PACKAGE_RT_ANDROIDAUTO=y\n')
     (root / 'bin').mkdir()
     (root / 'bin/patchelf').symlink_to(shutil.which('true'))
-    for path in services:
+    for path in (*services, *shared, switch):
         (root / path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(overlay / path, root / path)
     boot = root / 'etc/androidauto/boot-mode'
@@ -30,29 +72,33 @@ def check_boot(root):
             env['ANDROID_AUTO_BOOT'] = policy
         subprocess.run(command, env=env, check=True)
         assert all(os.access(root / path, os.X_OK) for path in services)
+        assert not (root / switch).exists()
         assert stat.S_IMODE(boot.parent.stat().st_mode) == 0o700
         if policy == 'off':
             assert not boot.exists()
         else:
             assert boot.read_bytes() == f'{policy or "auto"} standard auto auto auto\n'.encode()
     config.write_text('BR2_PACKAGE_RT_ANDROIDAUTO=y\nBR2_PACKAGE_RT_CARPLAY=y\n')
+    shutil.copy(overlay / switch, root / switch)
     (root / 'usr/libexec/carplay-ap').touch()
     env.pop('ANDROID_AUTO_BOOT')
     subprocess.run(command, env=env, check=True)
     assert not boot.exists()
+    assert os.access(root / switch, os.X_OK)
     env['ANDROID_AUTO_BOOT'] = 'bad'
     assert subprocess.run(command, env=env, capture_output=True).returncode == 2
     config.write_text('')
     boot.touch()
     subprocess.run(command, env=env, check=True)
     assert not boot.exists() and not any((root / path).exists() for path in services)
+    assert not (root / switch).exists()
 
 
 def check_service(root):
     def install(path, text):
         target = root / path
         target.parent.mkdir(parents=True, exist_ok=True)
-        for prefix in ('/etc/', '/var/run/', '/usr/libexec/', '/usr/bin/', '/dev/console'):
+        for prefix in ('/etc/', '/var/run/', '/var/lib/', '/usr/share/', '/usr/libexec/', '/usr/bin/', '/dev/console'):
             text = text.replace(prefix, str(root) + prefix)
         if (root / 'ash').exists():
             text = text.replace('/bin/sh', str(root / 'ash'))
@@ -61,7 +107,8 @@ def check_service(root):
         return target
 
     def run(script, *args, expected=0, reply=''):
-        result = subprocess.run([script, *args], input=reply, text=True, capture_output=True, timeout=20)
+        result = subprocess.run([script, *args], input=reply, text=True, capture_output=True,
+                                timeout=30, start_new_session=True)
         assert result.returncode == expected, (args, result, console.read_text())
         return result.stdout
 
@@ -77,10 +124,13 @@ def check_service(root):
             time.sleep(0.05)
         raise AssertionError((name, lines))
 
-    def stopped(*pids):
+    def gone(*pids):
         for pid in pids:
             status = Path(f'/proc/{pid}/stat')
             assert not status.exists() or status.read_text().split()[2] == 'Z', pid
+
+    def stopped(*pids):
+        gone(*pids)
         assert not socket.exists() and not list(runtime.glob('*.pid'))
         assert not supervisor.exists() and not (runtime / 'settings').exists()
 
@@ -95,24 +145,36 @@ def check_service(root):
     console = root / 'dev/console'
     console.parent.mkdir()
     console.touch()
-    for path in (*services, 'etc/init.d/S20carplay'):
+    for path in (*services, *shared, switch, *carplay_services):
         install(path, (overlay / path).read_text())
     carplay = root / 'etc/init.d/S20carplay'
     service = root / services[0]
-    install('usr/libexec/carplay-supervisor', '''#!/bin/sh
-trap 'rm -f /var/run/carplay.pid; exit 0' TERM
-while :; do sleep 0.1; done
+    helper = root / switch
+    install('usr/libexec/carplay-boot-mark', '#!/bin/sh\nexit 0\n')
+    install('usr/bin/carplayctl', '''#!/bin/sh
+[ "$1" = --state-dir ] && [ -S "$2/control.sock" ] && [ "$3" = status ] || exit 4
+echo 'ctl status'
 ''')
     daemon = 'androidautod'
     launcher = 'androidauto-launcher'
-    for name in (daemon, launcher):
-        install('usr/bin/' + name, '''#!@python@
+    for name in (daemon, launcher, 'carplayd', 'carplay-launcher', 'carplay-ap'):
+        install(('usr/libexec/' if name == 'carplay-ap' else 'usr/bin/') + name, '''#!@python@
 import os, signal, socket, sys
 name = os.path.basename(sys.argv[0])
 assert 'AA_USB_RECOVER' not in os.environ and 'AA_USB_RETRY_FILE' not in os.environ
+if os.path.exists('/var/run/fail-' + name):
+    sys.exit(1)
 if name == 'androidautod':
     control = socket.socket(socket.AF_UNIX)
     control.bind(sys.argv[sys.argv.index('--socket') + 1])
+elif name == 'carplayd':
+    directory = sys.argv[sys.argv.index('--state-dir') + 1]
+    os.makedirs(directory, exist_ok=True)
+    path = directory + '/control.sock'
+    if os.path.exists(path):
+        os.unlink(path)
+    control = socket.socket(socket.AF_UNIX)
+    control.bind(path)
 elif os.path.exists('/var/run/ignore-term'):
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 print(name, os.getpid(), *sys.argv[1:], flush=True)
@@ -217,6 +279,53 @@ fi
         stopped(server, display)
         time.sleep(0.3)
         assert carplay_pid.exists() and not boot.exists()
+        run(helper, expected=2)
+        run(helper, 'bad', expected=2)
+        run(helper, 'androidauto', 'carplay', expected=2)
+        original = carplay_pid.read_text()
+        run(helper, 'carplay')
+        assert carplay_pid.read_text() == original and 'ctl status' in run(carplay, 'status')
+        (config / 'client.crt').unlink()
+        run(helper, 'androidauto', expected=1)
+        assert carplay_pid.read_text() == original and not boot.exists()
+        (config / 'client.crt').write_text('fixture')
+        previous = [int(path.read_text()) for path in (runtime.parent / 'carplay').glob('*.pid')]
+        assert len(previous) == 3
+        run(helper, 'androidauto')
+        gone(*previous)
+        assert not carplay_pid.exists() and boot.read_text() == 'auto standard auto auto auto\n'
+        run(service, 'restart', 'wireless-first', 'identity', 'hw:2,0', 'off', '1-2.3')
+        selected = 'wireless-first identity hw:2,0 off 1-2.3\n'
+        active = supervisor.read_text()
+        run(helper, 'androidauto')
+        assert active == supervisor.read_text() and boot.read_text() == selected
+        server, display = child(daemon)[0], child(launcher)[0]
+        run(helper, 'carplay')
+        stopped(server, display)
+        assert not boot.exists() and (config / 'last-mode').read_text() == selected
+        assert carplay_pid.exists()
+        failure = runtime.parent / 'fail-androidautod'
+        failure.touch()
+        run(helper, 'androidauto', expected=1)
+        assert not boot.exists() and not supervisor.exists() and not lock.exists()
+        run(carplay, 'status')
+        failure.unlink()
+        run(helper, 'androidauto')
+        assert boot.read_text() == selected and (runtime / 'settings').read_text() == selected
+        failure = runtime.parent / 'fail-carplay-launcher'
+        failure.touch()
+        run(helper, 'carplay', expected=1)
+        assert not carplay_pid.exists() and boot.read_text() == selected
+        assert (runtime / 'settings').read_text() == selected and not lock.exists()
+        run(service, 'status')
+        failure.unlink()
+        run(service, 'stop')
+        run(carplay, 'start')
+        assert not carplay_pid.exists()
+        run(service, 'start')
+        assert (runtime / 'settings').read_text() == selected
+        run(helper, 'carplay')
+        assert carplay_pid.exists() and not boot.exists()
     finally:
         run(service, 'stop')
         run(carplay, 'stop')
@@ -224,13 +333,20 @@ fi
 
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
+    check_packages(root / 'packages')
     check_boot(root)
     root = root / 'service'
     root.mkdir()
     if shutil.which('busybox'):
         (root / 'start-stop-daemon').symlink_to(shutil.which('busybox'))
         (root / 'ash').symlink_to(shutil.which('busybox'))
+        (root / 'usleep').symlink_to(shutil.which('busybox'))
         os.environ['PATH'] = str(root) + ':' + os.environ['PATH']
     else:
         os.environ['PATH'] += ':/usr/sbin:/sbin'
+        if not shutil.which('usleep'):
+            delay = root / 'usleep'
+            delay.write_text('#!/bin/sh\nsleep 0.$1\n')
+            delay.chmod(0o755)
+            os.environ['PATH'] = str(root) + ':' + os.environ['PATH']
     check_service(root)

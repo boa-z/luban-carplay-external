@@ -30,7 +30,7 @@ carplayd --headless --lan lo --state-dir "$HOME/.local-carplay"
 
 状态目录使用绝对路径，由当前账号拥有，权限为 `0700`。回环模式可验证 RTSP/mDNS 监听和控制 socket。接入物理设备时需要可用的 USB 配置或由系统管理的 AP、BlueZ 和网络接口，以及设备获授权的 MFi 认证身份。Linux 有线兼容性取决于内核能否提供手机需要的 Apple USB 配置和网络接口。`--headless` 关闭本地 ALSA，外部仍可接收 H.264。使用 `carplayd --help` 查看启动参数。Android Auto 调试子命令仍由 `rt-carplay-demo` 提供。
 
-D213 板端可创建 `/etc/carplay/no-launcher` 并重启 `S20carplay`，以当前 USB、无线、认证和音频配置运行 `carplayd`。第三方 HMI 直接连接同一状态目录。集成指南提供无需手机的回环步骤、可在 D213 运行的 C 示例、Python 示例和板端恢复步骤。 [IPC v1 集成指南](IPC.md) · [启动顺序与可选依赖](ARCHITECTURE.md)
+D213 板端可创建 `/etc/carplay/no-launcher` 并重启 `S20carplay`，以当前 USB、无线、认证和音频配置运行 `carplayd`。第三方 HMI 直接连接同一状态目录。集成指南提供无需手机的回环步骤、可在 D213 运行的 C 示例、Python 示例和板端恢复步骤。 [IPC v2 集成指南](IPC.md) · [启动顺序与可选依赖](ARCHITECTURE.md)
 
 ## 本地构建
 

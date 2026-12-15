@@ -72,7 +72,7 @@ manifest = {
     'toolchain': 'riscv64-linux-glibc-x86_64-V2.10.1 (GCC 10.4)',
     'configuration_sha256': sha256(Path(os.environ['BR2_CONFIG'])),
     'application_sha256': sha256(binary),
-    'carplay_programs_sha256': {name: sha256(binary.with_name(name)) for name in ('carplayd', 'carplay-launcher')} if carplay else {},
+    'carplay_programs_sha256': {name: sha256(binary.with_name(name)) for name in ('carplayd', 'carplay-launcher', 'carplayctl')} if carplay else {},
     'images': records,
 }
 checksums = {name: record['sha256'] for name, record in records.items()}

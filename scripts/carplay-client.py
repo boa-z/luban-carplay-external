@@ -11,7 +11,9 @@ def open_control(directory):
     client.settimeout(2)
     try:
         client.connect(str(directory / 'control.sock'))
-    except OSError:
+        if request(client, 'VERSION') != 'VERSION 2 STATE 1 CPV1':
+            raise ValueError('Unsupported CarPlay IPC version')
+    except (OSError, ValueError, EOFError):
         client.close()
         raise
     return client
@@ -78,7 +80,9 @@ def read_exact(stream, length):
 
 def video(directory):
     header = struct.Struct('!4sIIIQQQ')
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+    with open_control(directory) as owner, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        if request(owner, 'UI 1') != 'OK 0':
+            raise ValueError('Another HMI owns the video stream')
         client.connect(str(directory / 'video.sock'))
         with client.makefile('rb') as stream:
             while True:

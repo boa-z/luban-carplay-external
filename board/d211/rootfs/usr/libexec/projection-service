@@ -1,0 +1,280 @@
+#!/bin/sh
+set -eu
+umask 077
+. /usr/libexec/projection-process
+
+config=/etc/androidauto
+boot=$config/boot-mode
+saved=$config/last-mode
+runtime=/var/run/androidauto
+socket=$runtime/control.sock
+lock=/var/run/projection-start
+target=${1:-}
+action=${2:-}
+shift 2
+case "$target" in androidauto|carplay) ;; *) exit 2 ;; esac
+mode=off
+profile=standard
+capture=auto
+playback=auto
+route=auto
+
+validate_settings() {
+    case "$mode" in auto|wireless-first|usb|wireless) ;; *) echo 'androidauto: invalid policy' >&2; exit 2 ;; esac
+    case "$profile" in
+        standard|identity) ;;
+        baseline) [ "$capture" = off ] || exit 2 ;;
+        mic|compat) case "$capture" in auto|off) exit 2 ;; esac ;;
+        *) echo 'androidauto: invalid profile' >&2; exit 2 ;;
+    esac
+    for pcm in "$capture" "$playback"; do
+        case "$pcm" in ''|-*|null|*[!A-Za-z0-9_.,:=+-]*) echo 'androidauto: invalid PCM' >&2; exit 2 ;; esac
+    done
+    case "$route" in
+        auto) ;;
+        ''|*[!0-9.-]*) exit 2 ;;
+        *) printf '%s\n' "$route" | grep -Eq '^[0-9]+-[0-9]+(\.[0-9]+)*$' || exit 2 ;;
+    esac
+}
+
+load_settings() {
+    IFS=' ' read -r mode profile capture playback route extra <"$1" || exit 2
+    [ -z "$extra" ] || exit 2
+    validate_settings
+    record="$mode $profile $capture $playback $route"
+    [ "$(wc -c <"$1")" -eq "$((${#record} + 1))" ] || exit 2
+}
+
+overrides() {
+    mode=${1:-$mode}
+    [ "$#" -le 5 ] || exit 2
+    if [ "$#" -ge 2 ]; then
+        profile=$2
+        case "$profile" in
+            baseline) capture=off ;;
+            standard|identity) capture=auto ;;
+            mic|compat) capture=default ;;
+        esac
+    fi
+    capture=${3:-$capture}
+    playback=${4:-$playback}
+    route=${5:-$route}
+    validate_settings
+    record="$mode $profile $capture $playback $route"
+}
+
+prepare_runtime() {
+    directory=/var/run/$1
+    if [ -L "$directory" ] || { [ -e "$directory" ] && { [ ! -d "$directory" ] || [ ! -O "$directory" ]; }; }; then
+        echo "$1: unsafe runtime directory" >&2
+        exit 1
+    fi
+    mkdir -p -m 0700 "$directory"
+    chmod 0700 "$directory"
+}
+
+running() {
+    process=$(owned_pid "/var/run/$1.pid" "/usr/libexec/$1-supervisor")
+}
+
+status() {
+    if [ "$1" = androidauto ]; then
+        /usr/bin/androidautoctl --socket "$socket" status
+    else
+        read -r state_dir </var/run/carplay/settings || return 1
+        /usr/bin/carplayctl --state-dir "$state_dir" status
+    fi
+}
+
+needs_launcher() {
+    [ ! -e "/etc/$1/no-launcher" ] || return 1
+    if [ "$1" = carplay ] && [ -r /etc/carplay/arguments ]; then
+        ! grep -Eq '^(--headless|--no-launcher)$' /etc/carplay/arguments
+    fi
+}
+
+check_target() {
+    [ -x "/usr/libexec/$1-supervisor" ] || exit 1
+    protocol=$1
+    set -- "${protocol}d" "${protocol}ctl"
+    if needs_launcher "$protocol"; then set -- "$@" "$protocol-launcher"; fi
+    for app in "$@"; do
+        [ -x "/usr/bin/$app" ] || { echo "$protocol: missing $app" >&2; exit 1; }
+    done
+    if [ "$protocol" = androidauto ]; then
+        for file in client.crt client.key gal-root.pem; do
+            if [ ! -s "$config/$file" ] || [ ! -r "$config/$file" ]; then
+                echo "androidauto: missing or unreadable $config/$file" >&2
+                exit 1
+            fi
+        done
+    fi
+}
+
+stop() {
+    if running "$1"; then
+        kill -TERM "$process" 2>/dev/null || ! alive "$process" || return 1
+        for attempt in $(seq 100); do
+            alive "$process" || break
+            usleep 100000
+        done
+        if alive "$process"; then
+            echo "$1: supervisor still stopping" >&2
+            return 1
+        fi
+    fi
+    "/usr/libexec/$1-supervisor" --cleanup
+}
+
+ready() {
+    running "$1" && [ -s "/var/run/$1/settings" ] || return 1
+    owned_pid "/var/run/$1/${1}d.pid" "/usr/bin/${1}d" >/dev/null || return 1
+    if needs_launcher "$1"; then
+        owned_pid "/var/run/$1/$1-launcher.pid" "/usr/bin/$1-launcher" >/dev/null || return 1
+    fi
+    status "$1" >/dev/null 2>&1
+}
+
+start() {
+    name=$1
+    shift
+    start-stop-daemon -S -q -b -m -p "/var/run/$name.pid" -x /bin/sh -- "/usr/libexec/$name-supervisor" "$@" || return 1
+    read -r uptime unused </proc/uptime
+    deadline=$((${uptime%.*} + 8))
+    for attempt in $(seq 25); do
+        usleep 200000
+        if [ "$name" = carplay ] && [ "$action" = start ] && running carplay; then return 0; fi
+        if ready "$name"; then
+            usleep 300000
+            if ready "$name"; then
+                echo "$name: ready pid=$process"
+                return 0
+            fi
+        fi
+        read -r uptime unused </proc/uptime
+        if [ "${uptime%.*}" -ge "$deadline" ]; then break; fi
+    done
+    echo "$name: startup failed" >&2
+    return 1
+}
+
+finish() {
+    result=$?
+    trap - EXIT
+    trap ':' HUP INT TERM
+    if [ -n "$pending" ]; then rm -f "$pending" || :; fi
+    if [ "$rollback" = 1 ]; then
+        echo "projection: failed to start $target, rolling back" >&2
+        if stop "$target"; then
+            case "$previous" in
+                androidauto) start androidauto $previous_settings || echo 'androidauto: rollback failed' >&2 ;;
+                carplay) start carplay || echo 'carplay: rollback failed' >&2 ;;
+            esac
+        else
+            echo "projection: cannot restore $previous while $target is stopping" >&2
+        fi
+    fi
+    rmdir "$lock"
+    exit "$result"
+}
+
+case "$target:$action" in
+    androidauto:pair|androidauto:discover|androidauto:disconnect|androidauto:connect)
+        if [ "$#" -gt 0 ]; then
+            [ "$action" = connect ] && [ "$#" -eq 1 ] || exit 2
+            case "$1" in auto|usb|wireless|wireless-first) ;; *) exit 2 ;; esac
+        fi
+        running androidauto || exit 1
+        exec /usr/bin/androidautoctl --socket "$socket" "$action" "$@" ;;
+    *:status)
+        if [ "$target" = androidauto ]; then
+            if [ -f "$boot" ]; then load_settings "$boot"; fi
+            echo "androidauto: boot=$mode profile=$profile capture=$capture playback=$playback route=$route"
+        fi
+        if ! running "$target"; then echo "$target: stopped"; exit 3; fi
+        if [ "$target" = androidauto ]; then
+            load_settings "$runtime/settings"
+            echo "androidauto: running pid=$process policy=$mode profile=$profile capture=$capture playback=$playback route=$route"
+        else
+            echo "carplay: running pid=$process"
+        fi
+        status "$target"
+        exit 0 ;;
+    androidauto:enable|androidauto:start|androidauto:restart) ;;
+    androidauto:disable|carplay:start|carplay:restart|*:switch|*:stop) [ "$#" -eq 0 ] || exit 2 ;;
+    *) echo "Usage: $target start|restart|stop|status" >&2; exit 2 ;;
+esac
+
+pending=
+rollback=0
+mkdir "$lock" || { echo 'projection: service change already in progress' >&2; exit 1; }
+trap finish EXIT
+trap 'exit 1' HUP INT TERM
+prepare_runtime "$target"
+if [ "$action" = stop ]; then stop "$target"; exit 0; fi
+if [ "$action" = disable ]; then
+    if [ ! -x /etc/init.d/S20carplay ]; then stop androidauto; rm -f "$boot"; exit 0; fi
+    target=carplay
+    prepare_runtime carplay
+fi
+
+if [ "$target" = carplay ]; then other=androidauto; else other=carplay; fi
+if [ -x "/usr/libexec/$other-supervisor" ]; then prepare_runtime "$other"; fi
+previous=
+previous_settings=
+if running androidauto; then
+    previous=androidauto
+    previous_settings=$(load_settings "$runtime/settings" && echo "$record")
+elif running carplay; then
+    previous=carplay
+fi
+
+case "$target:$action" in
+    carplay:start|carplay:restart)
+        if [ -x /etc/init.d/S95androidauto ] && { [ -f "$boot" ] || [ "$previous" = androidauto ]; }; then
+            echo 'carplay: Android Auto selected'
+            exit 0
+        fi ;;
+    androidauto:enable) mode=auto ;;
+    androidauto:switch)
+        mode=auto
+        if [ -n "$previous_settings" ]; then load_settings "$runtime/settings"
+        elif [ -f "$boot" ]; then load_settings "$boot"
+        elif [ -f "$saved" ]; then load_settings "$saved"; fi ;;
+    androidauto:*)
+        if [ -f "$boot" ]; then load_settings "$boot"; fi
+        if [ "$action" = restart ] && [ -n "$previous_settings" ]; then load_settings "$runtime/settings"; fi
+        if [ "$action" = start ] && [ "$mode" = off ] && [ "$#" -eq 0 ]; then exit 0; fi ;;
+esac
+if [ "$action" = start ] && [ "$previous" = "$target" ]; then exit 0; fi
+if [ "$target" = androidauto ]; then overrides "$@"; fi
+check_target "$target"
+
+case "$target:$action" in
+    androidauto:enable|androidauto:switch)
+        pending=$boot.new
+        printf '%s\n' "$record" >"$pending" ;;
+    carplay:switch|carplay:disable)
+        if [ -n "$previous_settings" ]; then
+            pending=$saved.new
+            printf '%s\n' "$previous_settings" >"$pending"
+        elif [ -f "$boot" ] && (load_settings "$boot") 2>/dev/null; then
+            load_settings "$boot"
+            pending=$saved.new
+            printf '%s\n' "$record" >"$pending"
+        fi ;;
+esac
+if [ -n "$pending" ]; then sync "$pending"; fi
+if { [ "$action" = switch ] || [ "$action" = disable ]; } && [ "$previous" = "$target" ]; then
+    ready "$target"
+else
+    if [ -x "/usr/libexec/$other-supervisor" ]; then stop "$other"; fi
+    stop "$target"
+    rollback=1
+    if [ "$target" = androidauto ]; then start androidauto "$mode" "$profile" "$capture" "$playback" "$route"
+    else start carplay; fi
+fi
+if [ -n "$pending" ]; then mv -f "$pending" "${pending%.new}"; fi
+if [ "$target:$action" = carplay:switch ] || [ "$action" = disable ]; then rm -f "$boot"; fi
+rollback=0
+case "$action" in switch|enable|disable) sync "$config" ;; esac

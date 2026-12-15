@@ -8,7 +8,7 @@ flowchart LR
     BT[BlueZ / WPP / AP / TCP] --> CM
     CM -->|rtaa_transport| Receiver[androidautod / Receiver]
     Receiver --> ALSA
-    Receiver <-->|IPC v2| Client[libandroidauto-client]
+    Receiver <-->|IPC v3| Client[libandroidauto-client]
     Client --> UI[androidauto-launcher / MPP / LVGL]
     Client --> CLI[androidautoctl / 第三方 HMI]
 ```
@@ -19,7 +19,7 @@ USB 和无线工作线程各自持有候选连接。主循环仲裁后取消另�
 
 1. D213 从 SPI NAND 进入 U-Boot SPL 和 U-Boot，再启动 Linux 与 BusyBox init。init 将根文件系统重挂载为读写，随后执行 `rcS`。
 2. `S20carplay start` 在后台启动 supervisor。默认配置下，supervisor 并行启动 AP 和 CarPlay 进程。AP 脚本等待无线接口，配置 `hostapd` 和 DHCP。后续的 `S39carplay-bt` 挂接蓝牙控制器，BlueZ 提供无线配对与 Classic iAP2 所需的 D-Bus 服务。配置 `/etc/carplay/arguments` 时，由集成方提供完整参数并负责准备无线 AP。
-3. `carplayd` 锁定状态目录，建立本地 socket，读取接收端身份和配对记录，然后初始化选定的认证与音频后端。Receiver 随可用传输启停。USB 链路准备就绪时优先使用 USB，旧 Receiver 退出后再切换。启用无线时，服务等待 AP 和 BlueZ 就绪并管理配对窗口。
+3. `carplayd` 锁定状态目录，建立本地 socket，读取接收端身份和配对记录，然后初始化选定的认证与音频后端。两种传输同时就绪时优先 USB，已建立的连接保持至断开，旧 Receiver 退出后再切换。启用无线时，服务等待 AP 和 BlueZ 就绪并管理配对窗口。
 4. `carplay-launcher` 打开本地显示和触摸设备，重试连接 `control.sock`，注册主 HMI 并提交显示规格。投屏就绪后经 `video.sock` 获取 H.264，由本地 MPP 解码、显示。Launcher 退出时 supervisor 单独重启它，服务保留手机会话。
 
 ```mermaid
@@ -40,7 +40,7 @@ flowchart TD
 
 ## 依赖与构建选项
 
-两个可执行文件在同一个 CMake 工程中独立构建与安装。它们共用状态和视频消息的编解码。第三方 HMI 可以从任意语言经 Unix socket 接入，也可以有自己独立的发布周期。 [IPC v1 与接入顺序](IPC.md)
+两个可执行文件共用状态和视频消息的编解码。第三方 HMI 可用 `libcarplay-client` 或通过 Unix socket 接入。见 [IPC v2 与接入顺序](IPC.md)。
 
 ```mermaid
 flowchart LR
@@ -49,7 +49,7 @@ flowchart LR
     D --> B["GIO / BlueZ / AP"]
     D --> A["ALSA / 声卡驱动"]
     D --> M["MFi I²C 或软件身份"]
-    D --> S["Unix socket IPC v1"]
+    D --> S["Unix socket IPC v2"]
     L["carplay-launcher"] --> S
     H["第三方 HMI"] --> S
     L --> V["LVGL / framebuffer / evdev"]

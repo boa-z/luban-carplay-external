@@ -2,7 +2,7 @@
 
 [文档主页](README.md) · [SDK 安装与链接](sdk.md) · [CarPlay HMI 接口](IPC.md)
 
-两个接收器是独立 C API。需要自定义传输、媒体处理或协议生命周期时使用本页。只需要替换 Linux CarPlay 界面时，让 `carplayd` 继续持有会话，使用 [IPC v1](IPC.md)。Android Auto 前台接收器直接驱动媒体和输入，没有接入这组套接字。
+两个接收器是独立 C API。需要自定义传输、媒体处理或协议生命周期时使用本页。替换 Linux 界面时，让守护进程继续持有会话，选择 [CarPlay IPC v2](IPC.md) 或 [Android Auto 客户端](../components/rt-carplay-demo/docs/zh-CN/aa-status.md)。
 
 | 操作 | CarPlay | Android Auto |
 | --- | --- | --- |

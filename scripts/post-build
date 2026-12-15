@@ -2,6 +2,12 @@
 set -eu
 
 target=$1
+if ! grep -qx 'BR2_PACKAGE_RT_CARPLAY=y' "${BR2_CONFIG:?}" || ! grep -qx 'BR2_PACKAGE_RT_ANDROIDAUTO=y' "$BR2_CONFIG"; then
+    rm -f "$target/usr/libexec/projection-switch"
+fi
+if ! grep -qx 'BR2_PACKAGE_RT_CARPLAY=y' "$BR2_CONFIG"; then
+    rm -f "$target/usr/bin/carplayctl"
+fi
 rm -f "$target/etc/androidauto/boot-mode"
 if grep -qx 'BR2_PACKAGE_RT_ANDROIDAUTO=y' "${BR2_CONFIG:?}"; then
     install -d -m 0700 "$target/etc/androidauto"

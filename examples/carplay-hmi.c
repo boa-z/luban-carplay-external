@@ -67,6 +67,12 @@ int main(int argc, char **argv)
     }
 
     char reply[2048], previous[2048] = "";
+    if (exchange(fd, "VERSION", reply, sizeof(reply)) || strcmp(reply, "VERSION 2 STATE 1 CPV1"))
+    {
+        fprintf(stderr, "CarPlay IPC v2 required\n");
+        close(fd);
+        return 1;
+    }
     if (setup(fd, "UI 1", reply, sizeof(reply)) == 0 &&
         setup(fd, "DISPLAY 800 480 30 2", reply, sizeof(reply)) == 0)
     {

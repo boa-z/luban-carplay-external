@@ -1,27 +1,9 @@
 #!/bin/sh
 set -eu
-exec >/dev/console 2>&1
-
-child=
-ap=
-delay=
-launcher=
-launcher_enabled=1
-if [ -e /etc/carplay/no-launcher ]; then
-    launcher_enabled=0
-fi
-pid=/var/run/carplay.pid
-cleanup() {
-    for process in "$launcher" "$child" "$ap" "$delay"; do
-        if [ -n "$process" ]; then
-            kill -TERM "$process" 2>/dev/null || :
-            wait "$process" || :
-        fi
-    done
-    rm -f "$pid"
-}
-trap 'exit 0' TERM INT
-trap cleanup EXIT
+umask 077
+protocol=carplay
+. /usr/libexec/projection-process
+supervisor_init "$@"
 
 export CARPLAY_BOOT_TRACE=/run/carplay-boot
 /usr/libexec/carplay-boot-mark supervisor
@@ -42,18 +24,18 @@ if [ ! -r /etc/carplay/arguments ]; then
     if [ -n "$interface" ]; then
         "$radio" run "$interface" &
         ap=$!
+        echo "$ap" >"$runtime/carplay-ap.pid"
     fi
 fi
 
-run_launcher() {
-    trap - EXIT
+start_launcher() {
     remaining=$#
     while [ "$remaining" -gt 0 ]; do
         option=$1
         shift
         remaining=$((remaining - 1))
         case "$option" in
-            --headless) return 0 ;;
+            --headless) launcher_enabled=0; return 0 ;;
             --state-dir|--framebuffer|--touch|--wireless|--lan|--fps)
                 [ "$remaining" -gt 0 ] || return 2
                 value=$1
@@ -71,17 +53,8 @@ run_launcher() {
                 ;;
         esac
     done
-    ui=
-    trap '[ -z "$ui" ] || { kill -TERM "$ui" 2>/dev/null || :; wait "$ui" || :; }; exit 0' TERM INT
-    while :; do
-        /usr/bin/carplay-launcher "$@" &
-        ui=$!
-        wait "$ui" || :
-        sleep 2 &
-        ui=$!
-        wait "$ui" || :
-        ui=
-    done
+    /usr/bin/carplay-launcher "$@" &
+    launcher=$!
 }
 
 if [ -r /etc/carplay/arguments ]; then
@@ -106,26 +79,13 @@ else
     fi
 fi
 
-retry=1
-while :; do
-    read -r started unused </proc/uptime
-    /usr/bin/carplayd "$@" &
-    child=$!
-    if [ "$launcher_enabled" -eq 1 ] && [ -z "$launcher" ]; then
-        run_launcher "$@" &
-        launcher=$!
-    fi
-    wait "$child" || :
-    child=
-    read -r stopped unused </proc/uptime
-    if [ "$(( ${stopped%.*} - ${started%.*} ))" -ge 30 ]; then
-        retry=1
-    fi
-    sleep "$retry" &
-    delay=$!
-    wait "$delay" || :
-    delay=
-    if [ "$retry" -lt 8 ]; then
-        retry=$((retry * 2))
-    fi
+settings=/var/lib/carplay
+next=0
+for option in "$@"; do
+    if [ "$next" = 1 ]; then settings=$option; next=0; continue; fi
+    case "$option" in
+        --state-dir) next=1 ;;
+        --state-dir=*) settings=${option#*=} ;;
+    esac
 done
+supervise "$@"

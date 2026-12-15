@@ -11,15 +11,28 @@ package=$2
 archive=$package/rt-carplay-demo-d213-riscv64.tar.gz
 extracted=$package/receiver-package
 mkdir -p "$extracted"
-programs=(usr/bin/rt-carplay-demo)
+programs=(usr/bin/rt-carplay-demo usr/libexec/projection-service usr/libexec/projection-process)
+carplay=0
 if grep -qx 'BR2_PACKAGE_RT_CARPLAY=y' "$output/.config"; then
-    programs+=(usr/bin/carplayd usr/bin/carplay-launcher)
+    carplay=1
+    programs+=(usr/bin/carplayd usr/bin/carplay-launcher usr/bin/carplayctl
+        etc/init.d/S20carplay usr/libexec/carplay-supervisor usr/libexec/carplay-ap usr/libexec/carplay-boot-mark)
 fi
+if grep -qx 'BR2_PACKAGE_RT_ANDROIDAUTO=y' "$output/.config"; then
+    programs+=(usr/bin/androidautod usr/bin/androidauto-launcher usr/bin/androidautoctl
+        etc/init.d/S95androidauto usr/libexec/androidauto-supervisor)
+    if (( carplay )); then programs+=(usr/libexec/projection-switch); fi
+fi
+for program in "${programs[@]}"; do
+    [[ -x "$output/target/$program" || $program == usr/libexec/projection-process ]] || {
+        echo "Missing or nonexecutable $program" >&2; exit 1;
+    }
+done
 tar -czf "$archive" -C "$output/target" "${programs[@]}" \
     -C "$output/images" firmware-manifest.json
 tar -xzf "$archive" -C "$extracted"
 cd "$extracted"
 jq -er '.application_sha256 + "  usr/bin/rt-carplay-demo"' firmware-manifest.json | sha256sum -c -
-if (( ${#programs[@]} > 1 )); then
+if (( carplay )); then
     jq -er '.carplay_programs_sha256 | to_entries[] | "\(.value)  usr/bin/\(.key)"' firmware-manifest.json | sha256sum -c -
 fi

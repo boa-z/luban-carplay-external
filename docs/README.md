@@ -9,7 +9,8 @@
 | 维护第三方 C 或 CMake 应用 | [SDK 接入](sdk.md) | 仅用安装目录链接的应用 |
 | 处理会话、音频、视频和触摸 | [接收器 API](receivers.md) | 明确的资源归属、回调时序和错误处理 |
 | 使用原生 Linux 包、USB、TCP 或无线模式 | [Linux 应用](LINUX.md) | 服务进程或前台接收器 |
-| 编写 Qt、LVGL 或其他 HMI | [IPC v1](IPC.md) | 持久控制连接和 H.264 视频流 |
+| 编写 Qt、LVGL 或其他 HMI | [IPC v2](IPC.md) | 持久控制连接和 H.264 视频流 |
+| 在手机中心切换投屏协议 | [双协议固件切换](projection-switch.md) | 互斥启动、设置保存、失败回退和上板验收 |
 | 排查启动和资源占用 | [进程架构](ARCHITECTURE.md) | 服务、线程和硬件分工 |
 | 在 D213 上验收 | [验证记录](VALIDATION.md) | 可对照的日志与实机现象 |
 

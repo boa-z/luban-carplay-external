@@ -1,0 +1,86 @@
+alive() {
+    case "$1" in ''|0*|1|*[!0-9]*) return 1 ;; esac
+    read -r child_stat 2>/dev/null <"/proc/$1/stat" || return 1
+    case "${child_stat##*) }" in 'Z '*|'X '*) return 1 ;; esac
+}
+
+owned_pid() {
+    [ -s "$1" ] && read -r candidate <"$1" && alive "$candidate" || return 1
+    tr '\000' '\n' 2>/dev/null <"/proc/$candidate/cmdline" | sed -n '1,2p' | grep -Fxq "$2" || return 1
+    echo "$candidate"
+}
+
+cleanup() {
+    trap '' INT TERM HUP
+    for child in "$launcher" "$daemon" "$ap"; do
+        if alive "$child"; then kill -TERM "$child" 2>/dev/null || :; fi
+    done
+    for attempt in $(seq 50); do
+        if ! alive "$launcher" && ! alive "$daemon" && ! alive "$ap"; then break; fi
+        usleep 100000
+    done
+    for child in "$launcher" "$daemon" "$ap"; do
+        [ -n "$child" ] || continue
+        if alive "$child"; then kill -KILL "$child" 2>/dev/null || :; fi
+        wait "$child" 2>/dev/null || :
+    done
+    for child in "$launcher" "$daemon" "$ap"; do
+        if alive "$child"; then return 1; fi
+    done
+    rm -f "$runtime/settings" "$runtime/$protocol"*.pid
+    if [ "$protocol" = androidauto ]; then rm -f "$runtime/control.sock"; fi
+    rm -f "/var/run/$protocol.pid"
+}
+
+supervisor_init() {
+    runtime=/var/run/$protocol
+    daemon=
+    launcher=
+    ap=
+    stopping=0
+    launcher_enabled=1
+    if [ -e "/etc/$protocol/no-launcher" ]; then launcher_enabled=0; fi
+    if [ "${1:-}" = --cleanup ]; then
+        daemon=$(owned_pid "$runtime/${protocol}d.pid" "/usr/bin/${protocol}d" || :)
+        launcher=$(owned_pid "$runtime/$protocol-launcher.pid" "/usr/bin/$protocol-launcher" || :)
+        ap=$(owned_pid "$runtime/$protocol-ap.pid" "/usr/libexec/$protocol-ap" || :)
+        cleanup
+        exit 0
+    fi
+    trap cleanup EXIT
+    trap 'stopping=1' INT TERM HUP
+    exec </dev/null >/dev/console 2>&1
+}
+
+supervise() {
+    retry=1
+    restart=0
+    while [ "$stopping" = 0 ]; do
+        read -r uptime unused </proc/uptime
+        now=${uptime%.*}
+        if [ -n "$daemon" ] && ! alive "$daemon"; then
+            wait "$daemon" || echo "${protocol}d exited rc=$?"
+            daemon=
+            if [ "$((now - started))" -ge 30 ]; then retry=1; fi
+            restart=$((now + retry))
+            if [ "$retry" -lt 8 ]; then retry=$((retry * 2)); fi
+        fi
+        if [ -z "$daemon" ] && [ "$now" -ge "$restart" ]; then
+            if [ "$protocol" = androidauto ]; then rm -f "$runtime/control.sock"; fi
+            "/usr/bin/${protocol}d" "$@" &
+            daemon=$!
+            started=$now
+            echo "$daemon" >"$runtime/${protocol}d.pid"
+        fi
+        if [ "$launcher_enabled" = 1 ] && ! alive "$launcher"; then
+            if [ -n "$launcher" ]; then wait "$launcher" || echo "$protocol-launcher exited rc=$?"; fi
+            start_launcher "$@"
+            if [ -n "$launcher" ]; then echo "$launcher" >"$runtime/$protocol-launcher.pid"; fi
+        fi
+        if [ -n "$settings" ]; then
+            echo "$settings" >"$runtime/settings"
+            settings=
+        fi
+        sleep 1
+    done
+}

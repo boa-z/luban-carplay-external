@@ -23,6 +23,7 @@ def verify_app(target, radio, carplay, androidauto):
     application = target / 'usr/bin/rt-carplay-demo'
     launcher = target / 'usr/bin/carplay-launcher'
     service = target / 'usr/bin/carplayd'
+    controller = target / 'usr/bin/carplayctl'
     pending = [application]
     aa_apps = [target / 'usr/bin' / name for name in ('androidautod', 'androidauto-launcher', 'androidautoctl')]
     if androidauto:
@@ -30,9 +31,13 @@ def verify_app(target, radio, carplay, androidauto):
     else:
         require(not any(binary.exists() for binary in aa_apps), 'unexpected Android Auto executables')
     if carplay:
-        pending.extend([launcher, service])
+        pending.extend([launcher, service, controller])
     else:
-        require(not launcher.exists() and not service.exists(), 'unexpected CarPlay executables')
+        require(not any(path.exists() for path in (launcher, service, controller)), 'unexpected CarPlay executables')
+    require(os.access(target / 'usr/libexec/projection-switch', os.X_OK) == (carplay and androidauto),
+            'protocol selector differs from firmware configuration')
+    require((target / 'usr/libexec/projection-process').is_file(), 'missing supervisor functions')
+    require(os.access(target / 'usr/libexec/projection-service', os.X_OK), 'missing service controller')
     for binary in pending:
         require(os.access(binary, os.X_OK), f'{binary.name} missing or nonexecutable')
         header = readelf(binary, '-h')
@@ -208,7 +213,7 @@ require(radio in ('aic8800d40', 'rtl8733bs') and radio == manifest.get('wireless
 require(f'BR2_CARPLAY_RADIO_{radio.upper()}=y' in (output / '.config').read_text().splitlines(),
         'packaged wireless module differs from the Buildroot configuration')
 require(verify_app(output / 'target', radio, carplay, androidauto) == manifest['application_sha256'], 'application hash mismatch')
-programs = {'carplayd', 'carplay-launcher'} if carplay else set()
+programs = {'carplayd', 'carplay-launcher', 'carplayctl'} if carplay else set()
 require(set(manifest['carplay_programs_sha256']) == programs,
         'CarPlay service and launcher checksums missing or unexpected')
 for name in programs:

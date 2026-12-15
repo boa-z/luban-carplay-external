@@ -1,55 +1,10 @@
 #!/bin/sh
 set -eu
 umask 077
-runtime=/var/run/androidauto
+protocol=androidauto
+. /usr/libexec/projection-process
+supervisor_init "$@"
 socket=$runtime/control.sock
-daemon=
-launcher=
-stopping=0
-
-alive() {
-    [ -n "$1" ] && kill -0 "$1" 2>/dev/null || return 1
-    read -r child_stat 2>/dev/null <"/proc/$1/stat" || return 1
-    case "${child_stat##*) }" in 'Z '*) return 1 ;; esac
-}
-
-cleanup() {
-    trap '' INT TERM HUP
-    for child in "$launcher" "$daemon"; do
-        if alive "$child"; then kill -TERM "$child" 2>/dev/null || :; fi
-    done
-    for attempt in 1 2 3 4 5; do
-        if ! alive "$launcher" && ! alive "$daemon"; then break; fi
-        sleep 1
-    done
-    for child in "$launcher" "$daemon"; do
-        [ -n "$child" ] || continue
-        if alive "$child"; then kill -KILL "$child" 2>/dev/null || :; fi
-        wait "$child" 2>/dev/null || :
-    done
-    rm -f "$socket" "$runtime/settings" "$runtime/androidautod.pid" "$runtime/androidauto-launcher.pid"
-    rm -f /var/run/androidauto.pid
-}
-
-previous_child() {
-    [ -s "$runtime/$1.pid" ] || return 0
-    read -r previous <"$runtime/$1.pid" || return 0
-    case "$previous" in ''|0*|1|*[!0-9]*) return 0 ;; esac
-    if alive "$previous" && tr '\000' '\n' <"/proc/$previous/cmdline" | grep -Fxq "/usr/bin/$1"; then
-        echo "$previous"
-    fi
-}
-
-if [ "$1" = --cleanup ]; then
-    daemon=$(previous_child androidautod)
-    launcher=$(previous_child androidauto-launcher)
-    cleanup
-    exit 0
-fi
-
-trap cleanup EXIT
-trap 'stopping=1' INT TERM HUP
-exec </dev/null >/dev/console 2>&1
 settings="$1 $2 $3 $4 $5"
 profile=$2
 set -- --policy "$1" --capture "$3" --playback "$4" --route "$5" --socket "$socket"
@@ -60,23 +15,8 @@ case "$profile" in
 esac
 if [ -e /etc/androidauto/no-hfp ]; then set -- "$@" --no-hfp; fi
 
-while [ "$stopping" = 0 ]; do
-    if ! alive "$daemon"; then
-        if [ -n "$daemon" ]; then wait "$daemon" || echo "androidautod exited rc=$?"; fi
-        rm -f "$socket"
-        /usr/bin/androidautod "$@" &
-        daemon=$!
-        echo "$daemon" >"$runtime/androidautod.pid"
-    fi
-    if [ ! -e /etc/androidauto/no-launcher ] && ! alive "$launcher"; then
-        if [ -n "$launcher" ]; then wait "$launcher" || echo "androidauto-launcher exited rc=$?"; fi
-        /usr/bin/androidauto-launcher --socket "$socket" &
-        launcher=$!
-        echo "$launcher" >"$runtime/androidauto-launcher.pid"
-    fi
-    if [ -n "$settings" ]; then
-        echo "$settings" >"$runtime/settings"
-        settings=
-    fi
-    sleep 1
-done
+start_launcher() {
+    /usr/bin/androidauto-launcher --socket "$socket" &
+    launcher=$!
+}
+supervise "$@"

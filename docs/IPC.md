@@ -1,6 +1,6 @@
-# Linux CarPlay 本地接口 v1
+# Linux CarPlay 本地接口 v2
 
-本接口由 `carplayd` 提供，适用于 `carplay` 和 `dual` 固件。Android Auto 前台程序的显示与输入路径见 [接收器 API](receivers.md)。
+本接口由 `carplayd` 提供，适用于 `carplay` 和 `dual` 固件。可直接使用 `carplayctl status` 或安装 [C 客户端](../components/rt-carplay-demo/platform/linux/carplay_client.h)。Android Auto 使用独立的 [IPC v3 客户端](../components/rt-carplay-demo/docs/zh-CN/aa-status.md)。
 
 接入方写的是 HMI 客户端。它与 `carplayd` 运行在同一台 Linux 设备、使用同一个 Unix UID。用控制连接收状态、送触摸和配对命令，用视频连接取 H.264，再用自己的解码器和窗口显示。手机连接、身份、配对记录和音频设备继续由 `carplayd` 管理。
 
@@ -48,7 +48,7 @@ python3 scripts/carplay-client.py --state-dir "$state_dir" hmi 800 480 30 2
 
 1. **建立持久控制连接。** `connect` 后发送 `UI 1`，收到 `OK 0` 再发 `DISPLAY`。保持同一个文件描述符，直至 HMI 退出或失去连接。`carplay-client.py command` 每次调用都在结束时关闭连接，适合诊断单条命令。HMI 示例用固定的一个连接完成注册和轮询。 [C 控制端示例](../examples/carplay-hmi.c) · [Python 控制与视频示例](../scripts/carplay-client.py)
 2. **用快照更新界面。** 最简单的实现是在控制连接上定期发送 `STATUS`，等待一条快照，再发送下一条命令。希望收到异步更新时，另开一个控制连接发送 `WATCH`，专门接收快照。等 `STATE` 中的宽高和帧率更新后，才使用新的逻辑尺寸。
-3. **配对和触摸使用最新编号。** 无线配对按钮在你的持久控制连接上发送 `PAIR`。当 `pairing` 非零且 `passkey` 有效时，显示六位配对码，用户确认后发送 `CONFIRM <pairing> 1`。触摸先检查 `flags & 64`，再将窗口坐标换算为逻辑像素。例如快照 `session=12`，在 `(100,200)` 按下发 `TOUCH 12 100 200 1 0 0 0`，松开发 `TOUCH 12 100 200 0 0 0 0`。点击投屏或返回车机界面发 `PROJECTION <session> 1` 或 `PROJECTION <session> 0`。
+3. **配对和触摸使用最新编号。** 无线配对按钮在持久控制连接上发送 `PAIR`。当 `pairing` 非零且 `passkey` 有效时，显示六位配对码，用户确认后发送 `CONFIRM <pairing> 1`。触摸先检查 `flags & 64`，再将窗口坐标换算为逻辑像素。下图以 `session=12`、`stream=3` 为例。任一编号变化都要清空本地触点并丢弃排队中的旧命令。
 4. **就绪后打开视频。** `flags & 16` 为真时连接 `video.sock`。先读满 40 字节头，再按头中的长度读满负载。从解码配置和 IDR 开始，将 H.264 送给自己的解码器。Python 示例的 `video` 模式可把负载写给 `ffplay`，适合在具备 Python 和播放器的设备上做单次排查。
 5. **重新连接。** 控制断开后关闭旧媒体连接、清掉触摸和解码状态，重新连接并发送 `UI 1`、`DISPLAY`、`STATUS`。`session` 变化时丢弃旧触摸及视频。仅 `stream` 变化时重置视频解码器。服务进程重启后编号可重复，重连后的首条快照是新的起点。
 
@@ -67,7 +67,7 @@ sequenceDiagram
     D-->>H: STATE 1（视频和输入已就绪）
     H->>D: 连接 video.sock
     D-->>H: CPV1 解码配置和 H.264
-    H->>D: control.sock · TOUCH 12 100 200 1 0 0 0
+    H->>D: control.sock · TOUCH 12 3 100 200 1 0 0 0
     D-->>H: OK 0
 ```
 
@@ -90,28 +90,31 @@ sequenceDiagram
     H->>V: 建立视频连接
     V-->>H: CPV1 配置和关键帧
     opt 输入就绪且当前 session 为 12
-        H->>C: TOUCH 12 100 200 1 0 0 0
+        H->>C: TOUCH 12 3 100 200 1 0 0 0
         C-->>H: OK 0
-        H->>C: TOUCH 12 100 200 0 0 0 0
+        H->>C: TOUCH 12 3 100 200 0 0 0 0
         C-->>H: OK 0
     end
 ```
 
 控制连接断开后，在新连接上重新注册 `UI 1`、提交显示配置并订阅。收到新快照前不要重放旧的触摸或配对指令。只有视频连接断开时可单独重连视频，保留控制连接。
 
-一条命令占一个包，ASCII 编码，无换行和 NUL。参数之间用一个空格。命令包最多 255 字节，服务最多接受八个控制连接，每次接收预留 2048 字节。除 `STATUS` 外，直接回复为 `OK 0` 或 `ERR <负数>`。`OK 0` 表示请求已接受，协商结果通过后续快照确认。在 `WATCH` 连接上，`OK 0` 和初始 `STATE` 是两个包，后续状态推送会合并。每个连接按顺序逐条等待响应。需要明确识别 `STATUS` 的响应时，请在未订阅的连接上执行。
+一条命令占一个包，ASCII 编码，无换行和 NUL。参数之间用一个空格。命令包最多 255 字节，服务最多接受八个控制连接，每次接收预留 2048 字节。除 `VERSION`、`CAPS` 和 `STATUS` 外，直接回复为 `OK 0` 或 `ERR <负数>`。`OK 0` 表示请求已接受，协商结果通过后续快照确认。在 `WATCH` 连接上，`OK 0` 和初始 `STATE` 是两个包，后续状态推送会合并。请在未订阅的连接上执行控制命令。
 
 | 命令 | 行为 |
 | --- | --- |
+| `VERSION` | 连接后先检查 `VERSION 2 STATE 1 CPV1`。控制、快照和视频分别版本化。 |
+| `CAPS` | 返回 `CAPS 2 <mask>`。按公开头文件的 `CP_CAP_*` 位检查功能。 |
 | `STATUS` | 返回当前 `STATE` 快照。 |
 | `WATCH` / `UNWATCH` | 订阅或取消订阅。订阅后推送初始快照，慢读时合并状态变化。 |
 | `UI 1` / `UI 0` | 注册或释放主 HMI。每次只允许一个连接注册，关闭连接自动释放资格。手机请求车机界面时，主 HMI 根据 `host_ui` 变化处理。 |
 | `DISPLAY <width> <height> <fps> <touches>` | 提交逻辑显示尺寸（宽高各为 1–65535）、30 或 60 fps 和本地触摸槽数（0–2）。尺寸与帧率发生变化时服务重新协商，重复提交相同规格保留现有会话。CarPlay HID 使用固定的双槽格式，触摸槽数限制允许提交的按下槽位。 |
 | `PAIR` / `CONFIRM <pairing> <0\|1>` | 主 HMI 打开配对窗口，或对快照中当前配对编号作出拒绝或接受。`pairing=0` 表示无待确认请求。 |
-| `PROJECTION <session> <0\|1>` | 请求主屏切到车机或手机 CarPlay，保留 Classic 会话。 |
-| `APPEARANCE <session> <mode> <ui_night> <map_night>` | 更新外观。模式 0、1、2 分别为自动、亮色、暗色，两个夜间参数为 0 或 1。 |
-| `TOUCH <session> <x0> <y0> <down0> <x1> <y1> <down1>` | 提交完整的双槽触摸报告。两个槽的坐标均须位于协商后的逻辑像素范围内，`down` 为 0 或 1。连接关闭时，服务释放该连接持有的触摸。 |
-| `KEYFRAME <session>` | 请求当前主屏流的关键帧。 |
+| `PROJECTION <session> <stream> <0\|1>` | 请求主屏切到车机或手机 CarPlay，保留 Classic 会话。 |
+| `APPEARANCE <session> <stream> <mode> <ui_night> <map_night>` | 更新外观。模式 0、1、2 分别为自动、亮色、暗色，两个夜间参数为 0 或 1。 |
+| `TOUCH <session> <stream> <x0> <y0> <down0> <x1> <y1> <down1>` | 提交完整的双槽触摸报告。两个槽的坐标均须位于协商后的逻辑像素范围内，`down` 为 0 或 1。 |
+| `RELEASE <session> <stream>` | 释放所有触点。主 HMI 断开时服务也会释放触点。 |
+| `KEYFRAME <session> <stream>` | 请求当前主屏流的关键帧。 |
 | `VOLUME <0–100>` / `MUTE <0\|1>` | 设置本地 ALSA 播放音量和麦克风静音。 |
 
 首行以空格分隔，格式如下。后续是六个以换行分隔的 UTF-8 字段，依次为标题、艺人、运营商、当前道路、目的地、距离。字段可为空，字段内控制字符替换为空格，最后一项后没有额外换行。
@@ -153,7 +156,7 @@ distance
 
 客户端按长度重组读取，收到配置后用接下来的 IDR 初始化解码器。会话或流编号变化时，丢弃上一代的帧。慢读使服务的有界发送队列溢出时，服务关闭视频连接，客户端可重新连接。服务保留当前流的解码配置并尝试请求关键帧，恢复时先发送配置和 IDR。控件退出、解码器重建、控制或媒体连接断开都可以独立恢复。手机的重新连接和 USB/无线切换由服务处理。
 
-在同一台装有 Python 和播放器的 Linux 设备上，可用以下命令检查已经建立的主屏视频。`video` 模式会去掉每个 `CPV1` 头。
+仅主 HMI 进程能打开视频连接。先退出其他 HMI，再运行以下命令。`video` 模式持有 `UI 1` 控制连接并去掉每个 `CPV1` 头。
 
 ```sh
 python3 scripts/carplay-client.py --state-dir /var/lib/carplay video | ffplay -f h264 -i -

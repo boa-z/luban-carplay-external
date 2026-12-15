@@ -291,6 +291,8 @@ dtb = subprocess.check_output([output / 'host/bin/dtc', '-q', '-I', 'dtb', '-O',
 ethernet = re.search(r'ethernet@10280000\s*\{([^{}]+?)\n\s*mdio\s*\{([^{}]+)', dtb)
 require(ethernet and 'status = "okay";' in ethernet.group(1) and
         'phy-mode = "rmii";' in ethernet.group(1) and 'assigned-clocks = ' in ethernet.group(1) and
+        'aic,reset-before-mdio;' in ethernet.group(1) and 'aic,use_extclk;' in ethernet.group(1) and
+        'max-speed = <0x64>;' in ethernet.group(1) and 'phy-addr = <0x01>;' in ethernet.group(1) and
         'assigned-clock-rates = <0x17d7840>;' in ethernet.group(1) and
         'phy-reset-gpios' not in ethernet.group(1),
         'GMAC0 RMII and 25 MHz PHY reference must be configured in the packaged device tree')

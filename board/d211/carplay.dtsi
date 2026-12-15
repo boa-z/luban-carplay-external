@@ -9,6 +9,7 @@
 
 &gmac0 {
 	/delete-property/ phy-reset-gpios;
+	aic,reset-before-mdio;
 	assigned-clocks = <&cmu CLK_OUT2>;
 	assigned-clock-rates = <25000000>;
 };

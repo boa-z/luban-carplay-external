@@ -181,7 +181,7 @@ USB1 上 EHCI、OHCI 均注册。EHCI 已检测到高速设备，并有一次以
 
 后续对照确认 U 盘两次成功挂载，iPhone 重试后再次注册 `usb0`，随后记录了 `Lockdown pair failed (-1, )` 和 USB 断开。旧镜像的 `ip` 缺少 `libmnl.so.0`，当时可用 `cat /proc/net/if_inet6` 查看接口地址。新版将库纳入 CarPlay defconfig，构建时校验 `ip`、Wi-Fi 和蓝牙工具的共享库依赖。Lockdown 失败日志会记录当前操作。
 
-D211 板载 RMII GMAC0 沿用原厂设备树和内核驱动，`S41carplay-ethernet` 启动时拉起对应接口。插网线后用 `ip link show` 查看 `LOWER_UP`，需要 DHCP 时对板载接口手动运行 `udhcpc -n -q -i eth0`，以实际接口名替换 `eth0`。USB NCM 验证单独观察 `lsusb`、`ip -6 addr show dev usb0` 及串口应用日志。新镜像的板载链路和 NCM 会话待上板验证。
+`S41carplay-ethernet` 在拉起 GMAC0 前检查 MDIO 地址 1 的 PHY ID，匹配 RTL8201F 后才启动 `udhcpc`。无需再启动第二个 DHCP 客户端。USB NCM 单独观察 `lsusb`、`ip -6 addr show dev usb0` 及串口应用日志。
 
 随后有线 CarPlay 在 D213ECV-DEMO-V4-0 上实测可用。串口先记录一次配置描述符读取失败 `-71`，随后记录有线 iAP2 事件和 `RTSP ready on usb0 [fe80:0000:0000:0000:dcb5:4fff:fe73:ddfc]:7000`。该结果确认本次无线发现修复之前的有线连接基线，连续拔插及 USB 错误复现仍待验证。
 
@@ -245,7 +245,9 @@ RTL8733BS 首次上板时，确认模组的 SDIO ID 为 `024c:b733` 或 `024c:b7
 
 AIC8800D40 基线已在冷启动后成功进入无线 Fusion，iPhone 视频源和显示区域均为 768×600，监听配置为 60 FPS。同次连接的首次 Pair-Setup 期间出现重复邀请，随后 TCP 断开，第二条 TCP 连接完成认证。候选固件在 RTSP TCP 已接入时暂停邀请，连接断开后恢复到期的重试。RTC 无关的 `RFCOMM to event` 日志按单调时钟记录传输交接耗时。分别做 5 次已配对冷启动和 5 次首次配对，记录成功次数、RFCOMM 到事件通道耗时、是否出现重复握手，以及 Fusion 首帧。首次配对应另记用户确认耗时。
 
-以太网候选固件将 PE6 从 GMAC 复用中移出，由 Linux MDIO 在识别 PHY 前执行低电平复位。保留 PE10 的 25 MHz 参考输出和 PE3 的 RMII 外部参考输入。冷启动后执行 `cat /sys/class/net/eth0/phydev/phy_id`、`cat /sys/class/net/eth0/carrier` 和 `ip -4 addr show dev eth0`。插线时预期依次看到 RTL8201F `0x001cc816`、carrier `1` 和 DHCP 地址。若任一步失败，保存 `carplay-ethernet` 串口日志及 `dmesg | grep -Ei 'aicgmac|mdio|phy|eth0'`。PHY 识别和链路恢复以真机结果为准。
+实机曾读到 `0x6969a5a5` 并出现虚假的千兆链路。该板通过 `aic,reset-before-mdio` 选择与 RT-Thread `aicmac_init` 相同的顺序：先执行有超时的 MAC 软件复位，再由 MDIO 对 PE6 拉低 50 ms，释放 50 ms 后扫描。其他板不启用。冷启动后执行 `cat /sys/bus/mdio_bus/devices/aicgmac-0:01/phy_id`、`cat /sys/class/net/eth0/carrier` 和 `ip -4 addr show dev eth0`。插线时预期为 `0x001cc816`、稳定的 10/100 Mbps 链路和 DHCP 地址。异常时采集 `dmesg | grep -Ei 'gmac|mdio|phy|eth0'`，测 PE10 的 25 MHz、PE3 的 50 MHz、PE6 复位以及 PE8/PE9 的 MDC/MDIO。不可用强制 PHY ID 掩盖错误。复位顺序能否解决实机故障待验证。
+
+Android Auto AP 启动后用 `ip -4 addr show dev wlan0` 检查 `192.168.75.1/24` 的标签为 `wlan0`，不能是 `wlan0:XXXXXX`。Linux `SIOCGIFADDR` 按接口标签查找，后者会导致 BusyBox `udhcpd` 启动失败。验证手机获得租约、WPP 后 TCP 建连，切换协议及异常重启后地址清理正常。有线 DHCP 客户端和无线 DHCP 服务端分别验收。
 
 ## CarPlay 服务与 Launcher 进程验收
 

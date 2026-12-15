@@ -7,7 +7,7 @@ if grep -qx 'BR2_PACKAGE_RT_ANDROIDAUTO=y' "${BR2_CONFIG:?}"; then
     install -d -m 0700 "$target/etc/androidauto"
     case "${ANDROID_AUTO_BOOT:-off}" in
         off) ;;
-        wireless|usb) printf '%s\n' "$ANDROID_AUTO_BOOT" >"$target/etc/androidauto/boot-mode" ;;
+        wireless|usb) printf '%s standard auto auto auto\n' "$ANDROID_AUTO_BOOT" >"$target/etc/androidauto/boot-mode" ;;
         *) echo 'ANDROID_AUTO_BOOT must be off, wireless or usb' >&2; exit 2 ;;
     esac
 else

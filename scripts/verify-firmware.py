@@ -92,8 +92,12 @@ def verify_app(target, radio, carplay, androidauto):
         require(os.access(target / service, os.X_OK) == androidauto, f'{service} differs from protocol configuration')
     boot = target / 'etc/androidauto/boot-mode'
     expected = os.environ.get('ANDROID_AUTO_BOOT') or 'off'
-    require((boot.read_text().strip() if boot.exists() else 'off') == expected and
-            (expected == 'off' or androidauto), 'invalid Android Auto boot selection')
+    if expected == 'off':
+        require(not os.path.lexists(boot), 'unexpected Android Auto boot settings')
+    else:
+        require(androidauto and expected in ('wireless', 'usb') and boot.is_file() and
+                boot.read_bytes() == f'{expected} standard auto auto auto\n'.encode(),
+                'invalid Android Auto boot settings')
     for service in ('etc/init.d/S20carplay', 'usr/libexec/carplay-supervisor', 'usr/libexec/carplay-ap'):
         require(os.access(target / service, os.X_OK) == carplay, f'{service} differs from protocol configuration')
     for service in ('etc/init.d/S00-carplay-boot', 'etc/init.d/S10mdev',

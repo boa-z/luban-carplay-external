@@ -35,8 +35,11 @@ if [[ $protocol != androidauto ]]; then
 fi
 if [[ $protocol != carplay ]]; then
     prepare rt-androidauto
+    revision=$(<"$work/rt-androidauto/.source-revision")
+    options+=("-DRTAA_SOURCE_REVISION=${revision%-dirty}")
     if [[ $protocol == dual ]]; then
-        install_component rt-androidauto -DRTAA_TESTS=OFF -DRTAA_CARPLAY_TLS=ON -DCMAKE_PREFIX_PATH="$prefix"
+        install_component rt-androidauto -DRTAA_TESTS=OFF -DRTAA_MBEDTLS_PACKAGE=rtcarplay \
+            -DRTAA_MBEDTLS_TARGET=rtcarplay::tls -DRTAA_MBEDTLS_PC_LIBS=-lrtcp_mbedcrypto -DCMAKE_PREFIX_PATH="$prefix"
     else
         install_component rt-androidauto -DRTAA_TESTS=OFF -DRTAA_MBEDTLS_SOURCE="$work/mbedtls"
     fi

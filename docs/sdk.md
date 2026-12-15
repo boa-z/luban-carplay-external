@@ -6,6 +6,14 @@
 
 ## 1. 安装并链接第一个程序
 
+```text
+Luban Linux → External Tree → rt-carplay-demo ← Luban-Lite / RT-Thread
+                              ├─ rtcarplay::core + rtcarplay::linux → TLS
+                              └─ rtandroidauto::core → TLS + nanopb
+```
+
+箭头表示集成选择，两个协议 SDK 可分别交付。Linux 的 `carplayd` 和 `S95androidauto` 保持独立。Android Auto 的[只读 C Client](../components/rt-carplay-demo/docs/zh-CN/aa-status.md)查询当前会话，不能控制投屏或传输媒体。Headless Android Auto 可不检出 CarPlay；当前带 ALSA、Fusion 或 MPP 的参考应用仍编译共用媒体及平台源码。
+
 ```sh
 git submodule update --init --recursive
 ./build sdk --protocol dual
@@ -46,7 +54,7 @@ cc -std=c11 components/rt-androidauto/examples/installed/main.c -o output/receiv
     $(pkg-config --cflags --libs rtandroidauto)
 ```
 
-静态链接时将库放在引用它们的对象文件之后。双协议应用请用同一次 `dual` 构建生成的库，避免混用两种 Mbed TLS 配置。若要把安装目录复制到其他路径，CMake 使用新前缀，pkg-config 需用 `--define-variable=prefix=/new/prefix` 覆盖生成时的路径。
+静态链接时将库放在引用它们的对象文件之后。双协议应用请用同一次 `dual` 构建生成的库，避免混用两种 Mbed TLS 配置。整体搬迁后重新指定 `CMAKE_PREFIX_PATH` 和 `PKG_CONFIG_PATH` 即可。两套 SDK 的独立 Linux 构建分别使用 `RTCP_SHARED=ON`、`RTAA_SHARED=ON` 安装动态库；请为静态和动态构建选择不同前缀。0.x 不承诺跨版本 API/ABI 兼容，更新时重新编译应用。
 
 ## 3. 源码集成与 TLS
 
@@ -64,7 +72,7 @@ target_link_libraries(headunit PRIVATE rtcarplay::core rtcarplay::linux rtandroi
 | --- | --- |
 | CarPlay 独立编译 | `RTCP_MBEDTLS_DIR` 指向 Mbed TLS 2.28.x 源码。需要 ChaCha20-Poly1305 和 HKDF |
 | Android Auto 独立编译 | `RTAA_MBEDTLS_SOURCE` 指向 2.28.x 源码。留空且未提供目标时查找系统头文件和库 |
-| 两种协议共用已安装 TLS | 先安装 CarPlay，再对 Android Auto 设置 `RTAA_CARPLAY_TLS=ON` 和同一前缀。后者的 CMake 包会查找 `rtcarplay` |
+| 两种协议共用已安装 TLS | 先安装使用源码 TLS 的静态 CarPlay SDK，再对 Android Auto 设置 `RTAA_MBEDTLS_PACKAGE=rtcarplay`、`RTAA_MBEDTLS_TARGET=rtcarplay::tls`、`RTAA_MBEDTLS_PC_LIBS=-lrtcp_mbedcrypto` 和同一前缀。仅此部署方式要求两个包同时存在 |
 | 上层已有 TLS 目标 | 分别传入 `RTCP_MBEDTLS_TARGET`、`RTAA_MBEDTLS_TARGET`。目标须携带兼容的头文件和编译定义。此方式用于源码集成，关闭对应的 `RTCP_INSTALL`、`RTAA_INSTALL` |
 | 只编译 SDK | 顶层工程设 `RTCP_BUILD_TESTS=OFF`、`RTAA_TESTS=OFF`。作为子工程时测试和安装默认关闭 |
 

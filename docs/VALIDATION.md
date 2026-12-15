@@ -60,6 +60,29 @@ Linux 打包测试和 D213 `scripts/test-d213-carplay` 覆盖 PCM 短写、无�
 
 ### D213 Linux Android Auto 实机验收，2026-12-15
 
+### SDK Host 回归与覆盖率
+
+在 External Tree 根目录使用独立构建目录和 Clang 19。此处统计已有确定性 CTest，未运行 libFuzzer。PR 运行 `protocol` 标签子集，定时任务运行全套，工作流文件为各仓 `.github/workflows/coverage.yml`。归档限于测试日志和文本报告，保留七天。交叉构建不启用插桩。
+
+```sh
+export CC=clang-19 CXX=clang++-19 UBSAN_OPTIONS=halt_on_error=1 ASAN_OPTIONS=detect_leaks=1
+cmake -S components/rt-carplay -B output/cov-cp -DCMAKE_BUILD_TYPE=Debug -DRTCP_BUILD_SIMULATOR=OFF -DRTCP_COVERAGE=ON -DRTCP_SANITIZE=ON -DRTCP_MBEDTLS_DIR="$PWD/components/mbedtls"
+cmake -S components/rt-androidauto -B output/cov-aa -DCMAKE_BUILD_TYPE=Debug -DRTAA_COVERAGE=ON -DRTAA_SANITIZERS=ON -DRTAA_MBEDTLS_SOURCE="$PWD/components/mbedtls"
+for build in output/cov-cp output/cov-aa; do
+    cmake --build "$build" -j4 || exit 1
+    LLVM_PROFILE_FILE="$PWD/$build/%m-%p.profraw" ctest --test-dir "$build" --timeout 120 --output-on-failure || exit 1
+done
+```
+
+单跑协议子集时加 `-L '^protocol$'`，分别为 11 和 4 项。使用工作流中的 `llvm-profdata` 与 `llvm-cov report` 命令，Debian 可使用 `-19` 工具后缀。统计 `rtcp_core` 和 `rtaa` 目标的手写实现，排除第三方、生成代码和 mbedTLS 头文件；不同构建目录和子集不要混合原始计数。若 Host 已有 mDNS 服务占用 UDP 5353，使用独立网络命名空间，启用回环和组播，并在该空间执行 `ip route add 224.0.0.0/4 dev lo`。只有回环地址时本次 `IP_ADD_MEMBERSHIP` 返回 `ENODEV`，补齐测试环境后全量通过。
+
+| 核心 | 全量 CTest | 行覆盖率 | 分支覆盖率 | 选定文件行覆盖率 |
+|---|---|---|---|---|
+| CarPlay `97f0173` | 76/76 | 84.64% | 67.05% | OPACK 93.16%，二进制 Plist 85.80%，USB Plist 79.60%，iAP2 stream 85.19%，RTSP codec 85.60%，TLV8 89.52% |
+| Android Auto `9dc005a` | 7/7 | 89.07% | 66.98% | framing（含重组）92.62%，receiver 90.05%。Protobuf 测试通过，生成代码及 nanopb 不计入统计 |
+
+### D213 既有实机记录
+
 Redmi Note 8，PixelOS Android 17，Android Auto 18.1.664444-release。板端使用 [compat 配置](LINUX.md#首次-channelopen-对照)。USB 和无线均协商 AAP 1.7、TLS 1.2，证书验证结果为零。发现响应正文 375 B，加消息 ID 后 377 B，TLS 记录 406 B，含 AAP 头共 410 B。下表时间为各一次串口记录中从记录响应到收到视频 ChannelOpen 请求的 `epoch_ms` 差值。
 
 | 环境 | 结果 | 证据边界 |
@@ -71,11 +94,12 @@ Redmi Note 8，PixelOS Android 17，Android Auto 18.1.664444-release。板端使
 | USB AOA 连接 | PASS | 用户确认连接正常。路由 `1-1`，重枚举 1118 ms，接口 0，端点 IN `0x81`、OUT `0x01`。117 ms 后收到视频通道请求，视频 1 和媒体 5 已打开。所附日志止于媒体通道。 |
 | 无线接入 | PASS | 配对、HFP CVSD 参数协商、RFCOMM 9、WPP 6.0 消息 5/7 状态 0、TCP 接入成功。未单独核对 DHCP 租约。 |
 | 无线显示及触摸 | PASS | 170 ms 后收到视频通道请求，九个通道均打开。H.264 首包 25 B，Fusion 显示 800×480 视频。用户确认界面可见且触摸操作正常。 |
-| 后续验收 | NOT_RUN | USB 独立首帧和触摸记录、扬声器、麦克风采集、长稳、重连、Google DHU 和 RT-Thread 实机。HFP 尚未接入 SCO 通话路由。 |
+| `mic default` 对照 | PASS | 用户确认 USB 和无线均可显示并触摸。以下新代码未重测。 |
+| 后续验收 | NOT_RUN | `standard` 探测、配置持久化、USB 异常退出恢复、扬声器、麦克风采集、长稳、Google DHU 和 RT-Thread 实机。HFP 尚未接入 SCO 通话路由。 |
 
-此前 `baseline` 在两条路径均停在首次 ChannelOpen 前。`compat` 同时补齐描述字段和启用麦克风，单独的 `identity`、`mic` 尚未实机对照，无法判定哪项是必要条件。
+`baseline` 两条路径和 `identity` USB 均停在首次 ChannelOpen 前。`mic` 只增加通道 8，即可在这台手机上工作，无需扩展身份字段。不能据此断言所有手机都要求麦克风。独立解码器覆盖八组发现响应，四组对照正文为 250、358、267、375 B（baseline、identity、mic、compat）。
 
-JanRi3D/OpenAuto `8aedc833` 的 `docs/TEST-RESULTS.md` 记录了另一台手机缺少音频输入描述时的断开现象。此处只用它提出对照假设。使用 `andreknieriem/open-headunit` `cc94fb39` 的 `control.proto` 独立解码，原 250 字节样本缺少必填字段 3、4、5、9、11，`discovery-compat.hex` 的 375 字节样本通过初始化和逐字节回编码。`mrmees/open-android-auto` `61eab61c` 将这些字段定义为可选，六组发现样本均通过 `scripts/verify-protocol.py`。这些样本来自测试配置，不能证明手机实际执行了相同检查。
+`andreknieriem/open-headunit` `cc94fb39` 的 `control.proto` 要求字段 3、4、5、9、11；`mrmees/open-android-auto` `61eab61c` 将其定义为可选。以上是测试配置的编码差异，不能替代手机日志。
 
 复测无线专项时，在 External Tree 根目录执行以下命令。需要已初始化的子模块、GIO、ALSA、libusb 开发文件和 OpenSSL。`androidauto_bluez` 还需 `dbus-run-session` 和 CMake 所选 Python 的 `dbus`、`gi` 模块；缺少时该测试不会注册。FFmpeg 需带 `libx264`，未安装时解码结果为 `NOT_RUN`。检查 `ctest -N` 和详细输出，不要以普通 `host-test` 代替无线专项。
 

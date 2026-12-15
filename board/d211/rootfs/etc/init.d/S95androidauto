@@ -11,9 +11,36 @@ if [ "${1:-}" != status ] && [ "${1:-}" != pair ]; then
     trap 'rmdir /var/run/projection-start' EXIT
 fi
 mode=off
-if [ -f "$boot" ]; then
-    mode=$(cat "$boot")
-fi
+profile=standard
+capture=auto
+playback=auto
+route=auto
+
+validate_settings() {
+    case "$mode" in wireless|usb) ;; *) echo 'androidauto: choose wireless or usb' >&2; exit 2 ;; esac
+    case "$profile" in
+        standard) ;;
+        baseline|identity) [ "$capture" = off ] || exit 2 ;;
+        mic|compat) case "$capture" in auto|off) exit 2 ;; esac ;;
+        *) echo 'androidauto: invalid profile' >&2; exit 2 ;;
+    esac
+    for pcm in "$capture" "$playback"; do
+        case "$pcm" in ''|-*|null|*[!A-Za-z0-9_.,:=+-]*) echo 'androidauto: invalid PCM' >&2; exit 2 ;; esac
+    done
+    case "$route" in
+        auto) ;;
+        ''|*[!0-9.-]*) exit 2 ;;
+        *) printf '%s\n' "$route" | grep -Eq '^[0-9]+-[0-9]+(\.[0-9]+)*$' || exit 2 ;;
+    esac
+}
+
+load_settings() {
+    IFS=' ' read -r mode profile capture playback route extra <"$1" || exit 2
+    [ -z "$extra" ] || exit 2
+    validate_settings
+    record="$mode $profile $capture $playback $route"
+    [ "$(wc -c <"$1")" -eq "$((${#record} + 1))" ] || exit 2
+}
 
 running() {
     [ -s "$pid" ] || return 1
@@ -35,6 +62,10 @@ stop() {
     echo 'androidauto: supervisor still stopping' >&2
     return 1
 }
+
+case "${1:-}" in
+    start|restart|status) if [ -f "$boot" ]; then load_settings "$boot"; fi ;;
+esac
 
 case "${1:-}" in
     discover)
@@ -65,9 +96,14 @@ case "${1:-}" in
         echo 'androidauto: response submitted, check BlueZ log'
         exit 0 ;;
     status)
-        echo "androidauto: boot=$mode"
+        echo "androidauto: boot=$mode profile=$profile capture=$capture playback=$playback route=$route"
         if running; then
-            echo "androidauto: running pid=$process mode=$(cat /var/run/androidauto.mode) profile=$(cat /var/run/androidauto.profile)"
+            load_settings /var/run/androidauto.settings
+            echo "androidauto: running pid=$process mode=$mode profile=$profile capture=$capture playback=$playback route=$route"
+            [ ! -f /var/run/androidauto.state ] || cat /var/run/androidauto.state
+            if [ -S /var/run/androidauto/status.sock ]; then
+                /usr/bin/aa-status /var/run/androidauto/status.sock || echo 'androidauto: snapshot unavailable'
+            fi
         else
             echo 'androidauto: stopped'
             exit 3
@@ -85,19 +121,25 @@ case "${1:-}" in
         if running; then exit 0; fi
         if [ "$mode" = off ] && [ $# -eq 1 ]; then exit 0; fi ;;
     restart)
-        if running; then mode=$(cat /var/run/androidauto.mode); fi ;;
+        if running; then load_settings /var/run/androidauto.settings; fi ;;
     enable) mode=wireless ;;
-    *) echo "Usage: $0 {enable|start|restart} [wireless|usb] [baseline|identity|mic|compat] [capture-pcm] | discover | pair | stop | status | disable" >&2; exit 2 ;;
+    *) echo "Usage: $0 {enable|start|restart} [wireless|usb] [standard|baseline|identity|mic|compat] [capture-pcm] [playback-pcm] [usb-route] | discover | pair | stop | status | disable" >&2; exit 2 ;;
 esac
 
 mode=${2:-$mode}
-case "$mode" in wireless|usb) ;; *) echo 'androidauto: choose wireless or usb' >&2; exit 2 ;; esac
-profile=${3:-baseline}
-case "$profile" in
-    baseline|identity) [ "$#" -le 3 ] || exit 2 ;;
-    mic|compat) [ "$#" -le 4 ] || exit 2 ;;
-    *) echo 'androidauto: choose baseline, identity, mic or compat' >&2; exit 2 ;;
-esac
+[ "$#" -le 6 ] || exit 2
+if [ "$#" -ge 3 ]; then
+    profile=$3
+    case "$profile" in
+        baseline|identity) capture=off ;;
+        standard) capture=auto ;;
+        mic|compat) capture=default ;;
+    esac
+fi
+capture=${4:-$capture}
+playback=${5:-$playback}
+route=${6:-$route}
+validate_settings
 for file in client.crt client.key gal-root.pem; do
     if [ ! -s "$config/$file" ] || [ ! -r "$config/$file" ]; then
         echo "androidauto: missing or unreadable $config/$file" >&2
@@ -105,12 +147,12 @@ for file in client.crt client.key gal-root.pem; do
     fi
 done
 if [ "$1" = enable ]; then
-    printf '%s\n' "$mode" >"$boot.new"
+    printf '%s %s %s %s %s\n' "$mode" "$profile" "$capture" "$playback" "$route" >"$boot.new"
     mv "$boot.new" "$boot"
 fi
 stop
 if [ -x "$carplay" ]; then "$carplay" stop; fi
-start-stop-daemon -S -q -b -m -p "$pid" -x /bin/sh -- "$supervisor" "$mode" "$profile" "${4:-default}"
+start-stop-daemon -S -q -b -m -p "$pid" -x /bin/sh -- "$supervisor" "$mode" "$profile" "$capture" "$playback" "$route"
 for attempt in 1 2 3 4 5; do
     if running && [ -s /var/run/androidauto.mode ]; then
         echo "androidauto: $mode supervisor started pid=$process"

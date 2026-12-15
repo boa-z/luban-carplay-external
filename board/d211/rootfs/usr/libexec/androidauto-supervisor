@@ -8,17 +8,22 @@ cleanup() {
         kill -TERM "$child" 2>/dev/null || :
         wait "$child" || :
     fi
-    rm -f /var/run/androidauto.mode /var/run/androidauto.profile /var/run/androidauto.pid
+    rm -f /var/run/androidauto.mode /var/run/androidauto.settings /var/run/androidauto.state /var/run/androidauto.retry /var/run/androidauto.pid
 }
 trap cleanup EXIT
 trap 'exit 0' INT TERM
 
 mode=$1
-profile=${2:-baseline}
-capture=${3:-default}
+runtime=/var/run/androidauto
+mkdir -p -m 0700 "$runtime"
+export RTAA_STATUS_SOCKET=$runtime/status.sock
+profile=$2
+capture=$3
+playback=$4
+route=$5
 case "$mode" in
     wireless) set -- androidauto-wireless wlan0 ;;
-    usb) set -- androidauto-usb auto ;;
+    usb) set -- androidauto-usb "$route" ;;
     *) exit 2 ;;
 esac
 set -- "$@" /etc/androidauto/client.crt /etc/androidauto/client.key /etc/androidauto/gal-root.pem - --trust android-auto-ca --display
@@ -27,16 +32,30 @@ if [ "$mode" = wireless ]; then
     if [ ! -e /etc/androidauto/no-hfp ]; then set -- "$@" --hfp; fi
 fi
 case "$profile" in
-    baseline) ;;
-    identity) set -- "$@" --discovery-info ;;
-    mic) set -- "$@" --capture "$capture" ;;
-    compat) set -- "$@" --discovery-info --capture "$capture" ;;
+    standard|baseline|mic) ;;
+    identity|compat) set -- "$@" --discovery-info ;;
     *) exit 2 ;;
 esac
-echo "$profile" >/var/run/androidauto.profile
+if [ "$capture" != off ]; then set -- "$@" --capture "$capture"; fi
+if [ "$playback" != auto ]; then set -- "$@" --playback "$playback"; fi
+printf '%s %s %s %s %s\n' "$mode" "$profile" "$capture" "$playback" "$route" >/var/run/androidauto.settings
 echo "$mode" >/var/run/androidauto.mode
 delay=1
+attempt=0
+result=0
+unset AA_USB_RECOVER AA_USB_RETRY_FILE
+if [ "$mode" = usb ]; then
+    export AA_USB_RECOVER=0 AA_USB_RETRY_FILE=/var/run/androidauto.retry
+fi
+rm -f /var/run/androidauto.retry
+state() {
+    echo "androidauto: state=$1 attempts=$attempt last_exit=$result retry_delay=$2" >/var/run/androidauto.state.new
+    mv /var/run/androidauto.state.new /var/run/androidauto.state
+}
 while :; do
+    attempt=$((attempt + 1))
+    state receiver 0
+    rm -f "$RTAA_STATUS_SOCKET"
     echo "androidauto: starting $mode receiver profile=$profile"
     /usr/bin/rt-carplay-demo "$@" &
     child=$!
@@ -48,6 +67,15 @@ while :; do
         exit 2
     fi
     if [ "$result" = 0 ]; then delay=1; fi
+    if [ "$mode" = usb ]; then
+        case "$result" in
+            0) AA_USB_RECOVER=0; rm -f "$AA_USB_RETRY_FILE" ;;
+            3) AA_USB_RECOVER=1 ;;
+            4) AA_USB_RECOVER=spent ;;
+            *) if [ "$AA_USB_RECOVER" = 1 ]; then AA_USB_RECOVER=spent; fi ;;
+        esac
+    fi
+    state backoff "$delay"
     echo "androidauto: receiver exited rc=$result, retry in ${delay}s"
     sleep "$delay" &
     child=$!

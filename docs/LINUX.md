@@ -59,21 +59,21 @@ ctest --test-dir output/native --output-on-failure
 含 Android Auto 的 D213 Linux 固件安装 `/etc/init.d/S95androidauto`。双协议默认启动 CarPlay，单协议默认等待手动启动。首次使用请核对 `date -u`，在 `/etc/androidauto/` 部署获授权的 `client.crt`、`client.key` 和 `gal-root.pem`。目录权限 `0700`，私钥由 root 持有且权限 `0600`。服务固定使用 `android-auto-ca` 严格验证和本地屏幕。
 
 ```sh
-/etc/init.d/S95androidauto enable wireless compat
+/etc/init.d/S95androidauto enable wireless standard auto auto auto
 /etc/init.d/S95androidauto status
 ```
 
-`enable wireless compat` 停止 CarPlay 并启动无线 Android Auto。仅在允许使用麦克风时选择 `compat`，否则可选 `identity`。`/etc/androidauto/boot-mode` 只保存传输方式，重启系统后回到 `baseline`。构建时可用 `ANDROID_AUTO_BOOT=wireless` 或 `ANDROID_AUTO_BOOT=usb` 预选传输方式。
+`enable` 停止 CarPlay、启动 Android Auto，并在 `/etc/androidauto/boot-mode` 保存一行五项：传输、配置、采集 PCM、播放 PCM、USB 路由。旧的单字段文件无效，重新执行 `enable`。`standard auto` 探测默认采集设备，无法打开或直接为 ALSA null 时不声明麦克风。仅在获准采集的产品使用；禁止采集时执行 `enable wireless standard off`。播放可选 `auto`、`off` 或具体 PCM。路由可选 `auto` 或 `1-1` 等物理路径。构建变量 `ANDROID_AUTO_BOOT=wireless` 或 `usb` 预选 `standard auto auto auto`，默认 `off`。
 
 ### 首次 ChannelOpen 对照
 
-在 Redmi Note 8 上，[实机验证](VALIDATION.md#支持矩阵)通过的配置为 `compat`。核对 UTC 和采集设备后，按接入方式选择一条重启命令。临时切换不改变开机选择。
+在 Redmi Note 8 上，[实机验证](VALIDATION.md#支持矩阵)通过的配置包括 `mic default` 和 `compat`。以下为诊断配置，按接入方式选择一条重启命令。临时切换不改变开机选择。
 
 ```sh
 date -u
 cat /proc/asound/pcm
-/etc/init.d/S95androidauto restart wireless compat default
-/etc/init.d/S95androidauto restart usb compat default
+/etc/init.d/S95androidauto restart wireless mic default
+/etc/init.d/S95androidauto restart usb mic default
 /etc/init.d/S95androidauto status
 ```
 
@@ -86,9 +86,9 @@ cat /proc/asound/pcm
 
 `identity` 和 `compat` 使用开发板测试描述 `Development board`、`2026`、`Luban-Lab-01`、`dev`，明确声明语音识别期间不支持本地媒体播放。它们不改变 TLS 身份。仅在允许采集时指定 `mic` 或 `compat`。`default` 可换为板上实际的 ALSA 采集 PCM，例如 `plughw:0,0`。设备打开成功才会看到 `mic=8`，收到手机请求后才启动采集。打开失败会打印 `could not open capture device`，可用 `restart wireless baseline` 恢复。不要用空设备冒充麦克风。
 
-服务自动重试沿用本次配置。开机或未指定配置的 `restart` 恢复 `baseline`，`enable` 只保存传输方式。`Connected` 表示本地已发出响应。TCP 失败时查看 `AA TCP failure` 的 `op`、`errno`、`revents` 和 `epoch_ms`，`recv-eof` 表示读到流结束，`recv` 加 `ECONNRESET` 表示连接复位，`cancel` 表示本地取消。断开原因仍需对齐手机日志。
+服务自动重试和无参数 `restart` 沿用当前设置；开机使用持久设置。`Connected` 只表示本地已发出响应。`status` 同时显示重试次数、上次退出码；会话运行期间可执行 `aa-status /var/run/androidauto/status.sock` 查看协商版本、通道掩码和流量计数。TCP 的 `recv-eof` 表示流结束，`ECONNRESET` 表示连接复位，对齐手机日志后再判断原因。
 
-For the same experiment in the foreground, append `--discovery-info` for the lab metadata and `--capture PCM` for an authorized ALSA input. Combine both for `compat` or omit both for `baseline`. USB, wireless and loopback TCP use the same options. Service retries preserve the selection until restart. Boot defaults to capture off. Check the first accepted ChannelOpen and the video start separately.
+正常停止时已连接的接收器尝试发送 Shutdown。仅 USB 服务在已进入 AOA、认领成功且第一笔版本请求连续两次超时、零字节、路由/地址/PID 相同时尝试一次设备级 reset，随后关闭并重新发现。不重置控制器。若仍提示 `stale AOA persists`，物理拔插并记录前后地址。该恢复路径尚待实机验证。
 
 | 同一脚本的参数 | 行为 |
 |---|---|

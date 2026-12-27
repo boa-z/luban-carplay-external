@@ -12,6 +12,23 @@ state=/var/lib/carplay
 control=$runtime/hostapd
 address=192.168.74.1/24
 
+write_dhcp_config() {
+    cat > "$runtime/udhcpd.conf" <<EOF
+interface $interface
+start 192.168.74.20
+end 192.168.74.39
+max_leases 20
+opt subnet 255.255.255.0
+opt lease 3600
+lease_file $runtime/udhcpd.leases
+pidfile $runtime/udhcpd.pid
+EOF
+    if [ -f "$runtime/sharing" ]; then
+        echo 'opt router 192.168.74.1' >> "$runtime/udhcpd.conf"
+        awk '/^nameserver [0-9.]+([[:space:]]|$)/ && $2 !~ /^127[.]/ { print "opt dns " $2; exit }' /etc/resolv.conf >> "$runtime/udhcpd.conf"
+    fi
+}
+
 if [ "$1" = prepare ]; then
     mkdir -p -m 700 "$runtime" "$state"
     if [ ! -f "$state/ap.seed" ]; then
@@ -25,6 +42,7 @@ if [ "$1" = prepare ]; then
     IFS= read -r seed < "$state/ap.seed"
     case "$seed" in ''|*[!0-9a-f]*) exit 1 ;; esac
     [ "${#seed}" -eq 56 ]
+    printf 'Luban-CarPlay-%.8s\n' "$seed" > "$runtime/ssid"
     cat > "$runtime/hostapd.conf.tmp" <<EOF
 interface=$interface
 driver=nl80211
@@ -40,47 +58,160 @@ wpa_passphrase=${seed#????????}
 vendor_elements=dd0800a0400000020022
 EOF
     mv -f "$runtime/hostapd.conf.tmp" "$runtime/hostapd.conf"
-    cat > "$runtime/udhcpd.conf" <<EOF
-interface $interface
-start 192.168.74.20
-end 192.168.74.39
-max_leases 20
-opt subnet 255.255.255.0
-opt lease 3600
-lease_file $runtime/udhcpd.leases
-pidfile $runtime/udhcpd.pid
-EOF
+    write_dhcp_config
     : > "$runtime/udhcpd.leases"
     exit
 fi
 [ "$1" = run ]
 
+station=
+station_pid=
+
+masquerade() {
+    iptables -t nat "$1" POSTROUTING -s 192.168.74.0/24 -o eth0 -j MASQUERADE
+}
+
+unshare_ap() {
+    [ -f "$runtime/forwarding" ] || return 0
+    read -r lan wan < "$runtime/forwarding"
+    echo "$lan" > "/proc/sys/net/ipv4/conf/$interface/forwarding" || :
+    echo "$wan" > /proc/sys/net/ipv4/conf/eth0/forwarding || :
+    masquerade -D 2>/dev/null || :
+    iptables -D FORWARD -j CP_FORWARD 2>/dev/null || :
+    iptables -F CP_FORWARD 2>/dev/null || :
+    iptables -X CP_FORWARD 2>/dev/null || :
+    rm -f "$runtime/forwarding" "$runtime/sharing"
+}
+
+uplink_ready() {
+    [ -s "$state/share-ethernet" ] && grep -qx 1 "$state/share-ethernet" || return 1
+    [ -r /sys/class/net/eth0/carrier ] && grep -qx 1 /sys/class/net/eth0/carrier || return 1
+    ip -4 route show default | grep -q 'dev eth0' || return 1
+    awk '/^nameserver [0-9.]+([[:space:]]|$)/ && $2 !~ /^127[.]/ { ok=1 } END {exit !ok}' /etc/resolv.conf
+}
+
+share_ap() {
+    read -r lan < "/proc/sys/net/ipv4/conf/$interface/forwarding" || return 1
+    read -r wan < /proc/sys/net/ipv4/conf/eth0/forwarding || return 1
+    iptables -N CP_FORWARD || return 1
+    echo "$lan $wan" > "$runtime/forwarding" || { iptables -X CP_FORWARD; return 1; }
+    iptables -A CP_FORWARD -i "$interface" -o eth0 -s 192.168.74.0/24 -j ACCEPT &&
+    iptables -A CP_FORWARD -i eth0 -o "$interface" -d 192.168.74.0/24 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT &&
+    iptables -A CP_FORWARD -i "$interface" -j DROP &&
+    iptables -A CP_FORWARD -o "$interface" -j DROP &&
+    iptables -A CP_FORWARD -i eth0 -j DROP &&
+    iptables -I FORWARD -j CP_FORWARD && masquerade -A &&
+    echo 1 > "/proc/sys/net/ipv4/conf/$interface/forwarding" &&
+    echo 1 > /proc/sys/net/ipv4/conf/eth0/forwarding &&
+    touch "$runtime/sharing"
+}
+
+report() {
+    echo "$1" > "$runtime/wifi-state.tmp"
+    mv -f "$runtime/wifi-state.tmp" "$runtime/wifi-state"
+}
+
+scan() {
+    report scanning
+    iw dev "$interface" scan > "$runtime/scan" &
+    control_pid=$!
+    if wait "$control_pid"; then
+        awk '/^[[:space:]]+SSID: / { sub(/^[[:space:]]+SSID: /, ""); if (length && length <= 32 && !seen[$0]++ && count++ < 24) print }' "$runtime/scan" > "$runtime/networks.tmp"
+        mv -f "$runtime/networks.tmp" "$runtime/networks"
+        report scanned
+    else
+        report failed
+    fi
+    control_pid=
+}
+
+maintenance() {
+    station=1
+    ip link set dev "$interface" up || return 1
+    scan
+    while [ -f "$runtime/maintenance" ]; do
+        if [ -f "$runtime/request" ]; then
+            read -r action < "$runtime/request" || action=
+            rm -f "$runtime/request"
+            case "$action" in
+                scan) scan ;;
+                forget|join)
+                    cleanup
+                    station=1
+                    if [ "$action" = forget ]; then
+                        rm -f "$state/station.conf"
+                        report forgotten
+                    elif [ -s "$state/station.conf" ]; then
+                        wpa_supplicant -i "$interface" -D nl80211 -c "$state/station.conf" &
+                        station_pid=$!
+                        udhcpc -f -R -i "$interface" -A 3 &
+                        dhcp_pid=$!
+                        report connecting
+                    else
+                        report failed
+                    fi ;;
+            esac
+        fi
+        if [ -n "$station_pid" ] && { ! kill -0 "$station_pid" || ! kill -0 "$dhcp_pid"; }; then
+            cleanup
+            station=1
+            report failed
+        fi
+        usleep 250000
+    done
+    cleanup
+    rm -f "$runtime/request" "$runtime/networks"
+}
+
+stop() {
+    trap '' TERM INT
+    cleanup
+    rm -f "$runtime/maintenance" "$runtime/request" "$runtime/wifi-state" "$runtime/networks" "$runtime/reload"
+    exit 0
+}
 hostapd_pid=
 dhcp_pid=
 control_pid=
 address_added=
 cleanup() {
+    rm -f "$runtime/ap-ready"
+    unshare_ap
     if [ -n "$address_added" ]; then
         ip addr del "$address" dev "$interface" 2>/dev/null || :
         address_added=
     fi
-    for child in "$control_pid" "$dhcp_pid" "$hostapd_pid"; do
+    for child in "$control_pid" "$dhcp_pid" "$station_pid" "$hostapd_pid"; do
         if [ -n "$child" ]; then
             kill -TERM "$child" 2>/dev/null || :
             wait "$child" || :
         fi
     done
+    if [ -n "$station" ]; then
+        interface="$interface" /usr/share/udhcpc/default.script deconfig || :
+    fi
+    station=
+    station_pid=
     dhcp_pid=
     hostapd_pid=
     control_pid=
 }
-trap 'cleanup; exit 0' TERM INT
+trap stop TERM INT
+trap cleanup EXIT
+mkdir -p -m 700 "$runtime" "$state"
+rm -f "$runtime/ap-ready"
+unshare_ap
 
 while :; do
     if [ ! -e "/sys/class/net/$interface" ]; then
         usleep 200000
         continue
     fi
+    if [ -f "$runtime/maintenance" ]; then
+        maintenance || { cleanup; report failed; sleep 1; }
+        continue
+    fi
+    report starting
+    uplink_ready && share_ap || unshare_ap
     /usr/libexec/carplay-boot-mark wifi-netdev
     if "$0" prepare "$interface"; then
         echo "carplay: starting managed wireless AP on $interface"
@@ -102,7 +233,34 @@ while :; do
                     udhcpd -f "$runtime/udhcpd.conf" &
                     dhcp_pid=$!
                     /usr/libexec/carplay-boot-mark wifi-address
-                    wait -n "$hostapd_pid" "$dhcp_pid" || :
+                    touch "$runtime/ap-ready"
+                    report ap
+                    checks=0
+                    while kill -0 "$hostapd_pid" && kill -0 "$dhcp_pid"; do
+                        [ ! -f "$runtime/maintenance" ] || break
+                        if [ "$checks" -eq 0 ] || [ -f "$runtime/reload" ]; then
+                            rm -f "$runtime/reload"
+                            changed=
+                            if uplink_ready; then
+                                if [ ! -f "$runtime/sharing" ]; then
+                                    if share_ap; then changed=1; else unshare_ap; fi
+                                fi
+                            elif [ -f "$runtime/sharing" ]; then
+                                unshare_ap
+                                changed=1
+                            fi
+                            # Keep the existing Wi-Fi association and refresh only DHCP options.
+                            if [ -n "$changed" ]; then
+                                kill "$dhcp_pid" || :
+                                wait "$dhcp_pid" || :
+                                write_dhcp_config
+                                udhcpd -f "$runtime/udhcpd.conf" &
+                                dhcp_pid=$!
+                            fi
+                        fi
+                        checks=$(((checks + 1) % 16))
+                        usleep 250000
+                    done
                 fi
             fi
             control_pid=
@@ -111,5 +269,11 @@ while :; do
     else
         echo "carplay: could not configure managed wireless AP on $interface" >&2
     fi
-    sleep 3
+    unshare_ap
+    if [ -f "$runtime/reload" ]; then
+        rm -f "$runtime/reload"
+    elif [ ! -f "$runtime/maintenance" ]; then
+        report failed
+        sleep 3
+    fi
 done

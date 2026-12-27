@@ -152,10 +152,12 @@ Luban-Lite 的独立复核使用历史平台提交 `feb066aed257683fa551dd9c6f7b
 | 无线和有线优先 | Realtek/AIC8800、Classic iAP2、AP、重连 | Classic 发现修复后，D213ECV-DEMO-V4-0 和 AIC8800D40 实测可无线连接。日志确认 iAP2 握手、WPA2 关联、DHCP 和 AirPlay iAP2 隧道。新版投屏、重连和有线抢占待实测。 |
 | 视频、显示和触控 | 硬解、VSync、Fusion、全屏、触摸路由 | MPP H.264、DMA-BUF、Framebuffer、异步 VSync、IDR 恢复和 evdev 多点触控已编译。Fusion 已接入 MPP 显示区域及按 VSync 生效的触摸路由。实机合成、30/60 FPS、延迟及长稳待验收。 |
 | 音频 | 主音频、提示音、采集、音频焦点 | ALSA 播放/采集、混音、音频模式及 duck 控制已编译。Siri、电话双工、回声和导航提示待板测。 |
-| Launcher / Phone Hub | 本地主界面、深浅色、媒体、手机状态、导航 | 共用 Dashboard、Phone Hub 卡片、播放信息与进度渲染、连接与恢复按钮、显示设置控件及 Fusion 侧栏。Linux 持久化深浅色及投屏布局。Linux 封面、详细转向、车道及完整系统设置待移植，播放进度随手机提供的数据更新。 |
-| GNSS / 车辆 | iAP2 GNSS 测试源、车辆协议 | 可选串口 GNSS 适配已编译，转发订阅的 GGA/RMC。真实传感器、车速、档位、Vehicle State 尚待接入与验证。 |
-| 网络共享、时间、亮度、系统音量 | 由参考目标配置决定 | AP 仅供 CarPlay 会话。共享上网、系统时钟同步、背光和系统音量设置待集成。 |
-| 固件、恢复、运维 | FULL IMG、A/B OTA、双槽回滚 | SDK 的完整 NAND IMG 及 recovery 已打包；镜像 SHA-256、组件 CRC、分区容量和 ELF 依赖有本地证据。CarPlay 专用 OTA、回滚和掉电恢复待实现或上板测试。 |
+| Launcher / Phone Hub | 仪表、媒体、路况、设置 | 已接入专辑、进度、封面、三条转向和八条车道。用户反馈双页切换显示正常。模拟帧缓冲截图与真实手机联调分开记录。 |
+| GNSS / 车辆 | 定点、路线、车速、串口 | 共享模拟发送器通过订阅、运动、到达和关闭回归。Linux 的实机定位订阅和 9600 baud 串口待测。 |
+| 网络和时间 | 网络状态、STA、共享、RTC | 已接入 AP/STA 切换、以太网转发、手动和网络校时、iPhone UTC 与偏移。上板检查 DHCP、转发计数、RTC 保持及 USB 并发。 |
+| 板级输入与存储 | 实体键、背光、音量、文件交换 | Linux 共享键位设置，Android Auto 按需声明键码。USB0 开发文件交换需串口手动启动。实机按键、USB 枚举与文件往返待验证。 |
+
+板级使用条件和核对命令见 [Linux HMI 使用与验收](HMI.md)。
 
 ## 上板验收
 

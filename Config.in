@@ -18,6 +18,10 @@ config BR2_CARPLAY_RADIO_RTL8733BS
 
 endchoice
 
+config BR2_PACKAGE_IPTABLES
+	bool
+	default y if BR2_PACKAGE_RT_CARPLAY
+
 config BR2_PACKAGE_CARPLAY_RTK_HCIATTACH
 	bool
 

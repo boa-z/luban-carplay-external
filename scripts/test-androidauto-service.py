@@ -221,7 +221,8 @@ fi
         lock.mkdir()
         run(service, 'stop', expected=1)
         lock.rmdir()
-        default = f'--policy auto --capture auto --playback auto --route auto --socket {socket}'
+        keys = ' --keycode 4 --keycode 3 --keycode 88 --keycode 85 --keycode 87 --keycode 231'
+        default = f'--policy auto --capture auto --playback auto --route auto --socket {socket}' + keys
         server, args = child(daemon)
         assert args == default
         display, args = child(launcher)
@@ -257,7 +258,7 @@ fi
         (runtime.parent / 'ignore-term').unlink()
         stubborn = child(launcher)[0]
         assert child(daemon)[1] == (f'--policy wireless-first --capture auto --playback off --route 1-2.3 '
-                                    f'--socket {socket} --discovery-info --no-hfp')
+                                    f'--socket {socket}{keys} --discovery-info --no-hfp')
         run(service, 'restart')
         assert not Path(f'/proc/{stubborn}').exists()
         status = run(service, 'status')

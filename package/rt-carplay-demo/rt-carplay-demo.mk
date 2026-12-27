@@ -28,4 +28,12 @@ define RT_CARPLAY_DEMO_PREPARE_SOURCES
 endef
 RT_CARPLAY_DEMO_POST_RSYNC_HOOKS += RT_CARPLAY_DEMO_PREPARE_SOURCES
 
+ifeq ($(BR2_PACKAGE_ANDROID_TOOLS_ADBD),y)
+define RT_CARPLAY_DEMO_INSTALL_FILE_WORKER
+	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) $(@D)/file-worker.c -o $(@D)/projection-file-worker
+	$(INSTALL) -D -m 0755 $(@D)/projection-file-worker $(TARGET_DIR)/usr/libexec/projection-file-worker
+endef
+RT_CARPLAY_DEMO_POST_INSTALL_TARGET_HOOKS += RT_CARPLAY_DEMO_INSTALL_FILE_WORKER
+endif
+
 $(eval $(cmake-package))

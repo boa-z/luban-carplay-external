@@ -143,6 +143,26 @@ distance
 | `VOLUME` / `MUTE` 返回 `ERR -3` | 检查该构建的 ALSA 功能、设备配置及 `--headless`。 |
 | 视频一直没有数据 | 检查 `flags & 16` 和手机投屏状态，并确认只有一个视频消费者。 |
 
+## 扩展快照、封面和模拟定位
+
+主 HMI 使用已申请显示权的命令连接。`CP_CAP_DETAILS` 为位 11，`CP_CAP_SIMULATION` 为位 12。基础 `STATE 1`、`WATCH` 和 CPV1 的格式保持兼容。客户端优先调用 `cp_client_details`，核对 session 后使用数据。参考 Launcher 每 500 ms 查询一次，切歌或会话变化时立即刷新。
+
+~~~text
+DETAILS 1 session utc offset has_zone has_playing has_duration has_elapsed duration_ms elapsed_ms artwork_revision mode speed advertised requested motion sent failed lat lon end_lat end_lon
+album
+remaining
+maneuver0
+maneuver1
+maneuver2
+lanes
+~~~
+
+- `DETAILS` 返回上面的七行，空字段保留空行。utc 是手机提供并按单调时钟推算的 Unix 秒，0 表示暂无样本。offset 是已合并夏令时的有符号分钟。播放状态值取自基础快照，时长和位置单位为毫秒。lanes 依次使用 l、u、r 表示左、直、右，大写为高亮。
+- `COVER <revision>` 返回一个二进制消息，最多 192 KiB。版本为 0 时清空封面。旧版本返回 `ERR -6`，重新获取快照。JPEG 输入尺寸上限为 2048×2048，PNG 为 512×512。第三方客户端可用 `cp_client_cover`。
+- `cp_client_simulate` 接受有符号微度坐标。线上命令 `SIMULATE mode lat lon end_lat end_lon speed` 中纬度加 90000000、经度加 180000000，使参数均为非负整数。mode 为 0 关闭、1 固定、2 路线，speed 单位为 km/h。`DETAILS` 回包中坐标恢复为有符号微度。advertised 表示当前隧道已声明定位，requested 位 0、1、2 对应 GGA、RMC、PASCD，motion 为 0 固定、1 行驶、2 到达。
+
+Android Auto 实体键通过独立的 AA_KEY 发送按下与释放。D213 服务启动时声明 4、3、88、85、87、231，依次对应返回、主页、上一曲、播放暂停、下一曲和语音助手。
+
 ## H.264 媒体
 
 用 `AF_UNIX`、`SOCK_STREAM` 打开 `video.sock`。服务同时向一个客户端发送完整的主屏视频流。每条消息是 40 字节头加指定长度的 Annex-B H.264 数据。所有整数都是大端序。

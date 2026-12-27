@@ -2,6 +2,8 @@
 set -eu
 
 target=$1
+# USB development is started explicitly from the board console.
+rm -f "$target/etc/init.d/S90adbd"
 if ! grep -qx 'BR2_PACKAGE_RT_CARPLAY=y' "${BR2_CONFIG:?}" || ! grep -qx 'BR2_PACKAGE_RT_ANDROIDAUTO=y' "$BR2_CONFIG"; then
     rm -f "$target/usr/libexec/projection-switch"
 fi

@@ -32,6 +32,10 @@ carplayd --headless --lan lo --state-dir "$HOME/.local-carplay"
 
 D213 板端可创建 `/etc/carplay/no-launcher` 并重启 `S20carplay`，以当前 USB、无线、认证和音频配置运行 `carplayd`。第三方 HMI 直接连接同一状态目录。集成指南提供无需手机的回环步骤、可在 D213 运行的 C 示例、Python 示例和板端恢复步骤。 [IPC v2 集成指南](IPC.md) · [启动顺序与可选依赖](ARCHITECTURE.md)
 
+## D213 界面操作
+
+板端界面支持实体键映射、日期与时间、网络状态和协议切换。无线 CarPlay 还提供蓝牙别名、配对管理、定位模拟、Wi-Fi 维护和可选以太网共享。操作步骤、依赖与 USB0 文件交换见 [Linux HMI 使用与验收](HMI.md)。
+
 ## 本地构建
 
 ```sh

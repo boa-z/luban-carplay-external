@@ -60,6 +60,13 @@ def verify_app(target, radio, carplay, androidauto):
         'usr/sbin/udhcpd', 'usr/libexec/bluetooth/bluetoothd', 'usr/bin/btattach',
         'usr/bin/bluetoothctl', 'usr/bin/btmon', 'usr/bin/hciconfig',
     )
+    require(not (target / 'etc/init.d/S90adbd').exists(), 'USB developer service must be started explicitly')
+    require(os.access(target / 'usr/bin/projection-usb-files', os.X_OK), 'missing USB file exchange command')
+    runtime += ('usr/bin/adbd', 'usr/libexec/projection-file-worker')
+    if carplay:
+        runtime += ('usr/sbin/iptables', 'usr/sbin/wpa_supplicant')
+        for extension in ('conntrack', 'MASQUERADE'):
+            require((target / f'usr/lib/xtables/libxt_{extension}.so').is_file(), f'missing iptables {extension} extension')
     if androidauto:
         runtime += ('usr/bin/bluealsa',)
     if radio == 'rtl8733bs':
@@ -273,9 +280,10 @@ if profile != 'software':
             'hardware profile contains an unexpected DiPlay configuration')
 kernel_config = (output / 'build/linux-5.10/.config').read_text().splitlines()
 require(('CONFIG_USB_APPLE_CARPLAY=y' in kernel_config) == carplay, 'Apple USB mode differs from product configuration')
-for option in ('USB_NET_CDC_NCM', 'USB_IPHETH') if carplay else ():
+for option in ('USB_NET_CDC_NCM', 'USB_IPHETH', 'IP_NF_FILTER', 'IP_NF_NAT',
+               'NETFILTER_XT_MATCH_CONNTRACK', 'IP_NF_TARGET_MASQUERADE') if carplay else ():
     require(f'CONFIG_{option}=y' in kernel_config, f'kernel CONFIG_{option} must be built in')
-for option in ('IPV6', 'I2C_CHARDEV', 'NET_ARTINCHIP_MAC',
+for option in ('IPV6', 'KEYBOARD_ADC', 'ARTINCHIP_GPAI', 'USB_CONFIGFS_F_FS', 'NET_NS', 'I2C_CHARDEV', 'NET_ARTINCHIP_MAC',
                'BT_HCIUART', 'BT_HCIUART_H4', 'RFKILL_GPIO', 'DEVTMPFS_MOUNT', 'BACKLIGHT_PWM', 'REALTEK_PHY'):
     require(f'CONFIG_{option}=y' in kernel_config, f'kernel CONFIG_{option} must be built in')
 if radio == 'rtl8733bs':

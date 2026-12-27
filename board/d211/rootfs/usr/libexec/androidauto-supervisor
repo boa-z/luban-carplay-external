@@ -8,6 +8,7 @@ socket=$runtime/control.sock
 settings="$1 $2 $3 $4 $5"
 profile=$2
 set -- --policy "$1" --capture "$3" --playback "$4" --route "$5" --socket "$socket"
+set -- "$@" --keycode 4 --keycode 3 --keycode 88 --keycode 85 --keycode 87 --keycode 231
 case "$profile" in
     standard|baseline|mic) ;;
     identity|compat) set -- "$@" --discovery-info ;;

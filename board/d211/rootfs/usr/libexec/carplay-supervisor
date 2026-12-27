@@ -22,6 +22,7 @@ if [ ! -r /etc/carplay/arguments ]; then
         IFS= read -r interface </etc/carplay/ap-interface || :
     fi
     if [ -n "$interface" ]; then
+        export CARPLAY_MANAGED_AP=1
         "$radio" run "$interface" &
         ap=$!
         echo "$ap" >"$runtime/carplay-ap.pid"

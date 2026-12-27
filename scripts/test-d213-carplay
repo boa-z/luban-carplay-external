@@ -16,9 +16,10 @@ trap 'rm -rf "$work"' EXIT
 cat > "$work/carplayd" <<'EOF'
 #!/bin/sh
 exec qemu-riscv64 -cpu thead-c906 -L "$CARPLAY_QEMU_SYSROOT" \
-    "$CARPLAY_QEMU_BIN_DIR/carplayd" "$@"
+    "$CARPLAY_QEMU_BIN_DIR/${0##*/}" "$@"
 EOF
 chmod +x "$work/carplayd"
+ln -s carplayd "$work/carplayctl"
 
 echo 'Testing carplayd IPC, display negotiation, reconnect and shutdown'
 python3 "$output/build/rt-carplay-demo-custom/source/runtime/tests/test_carplay_service.py" "$work/carplayd"

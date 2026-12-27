@@ -12,6 +12,8 @@
 - [ ] 在台架上单独测试慢读：动态画面中执行 `pid=$(cat /var/run/carplay/carplay-launcher.pid); kill -STOP "$pid" && { sleep 1; kill -CONT "$pid"; }`。只暂停 Launcher，不暂停 carplayd。必须看到 `queue-full` 或 `queue-overflow` 才算注入成功；恢复后确认画面更新、无意外 Dashboard、会话未更换，触摸和声音正常。
 - [ ] OEM 图标应返回本地，主动恢复应回到投屏。拔线或断开手机必须回到本地并释放触点；重连后无旧帧。切换至 Android Auto，再切回 CarPlay，核对互斥、音频和触摸。
 
+配对阶段对照 `MFi hardware sign_ms` 和 `receiver loop gap_ms`。在详情刷新期间切换前后台，检查 `HMI control disconnect`、`HMI details failed` 和 `queue-overflow`。先显示封面，再连续播放、拖动进度、暂停恢复和切歌，确认两页封面同步，断开后清空。
+
 ## 无线音乐卡顿排查
 
 先用同一部手机、同一首已下载的歌做 USB 和 Wi-Fi 对照。拔掉 USB 后确认串口出现 `RTSP ready on wlan0` 和无线会话，再开始记录。启用无线功能时 USB 仍有优先权。蓝牙用于发现和建立连接，音乐从手机经 Wi-Fi 和 AirPlay RTP 进入 `carplayd`，由 ALSA 线程播放。Launcher 不转发音频。
@@ -49,7 +51,7 @@ cat /proc/asound/card0/pcm0p/sub0/status
 | `poll_max_us` 同时刷新高值 | 活动流的最大轮询间隔。检查主线程负载和视频处理，旧峰值不代表本秒再次阻塞。 |
 | `missing`、`reordered` 增加 | 分别表示序号向前跳空和非递增，迟到包可能填回缺口。结合 `late_or_dup`、无线信号、接口丢包和系统 UDP `RcvbufErrors` 增量判断。系统 UDP 计数覆盖全部应用。 |
 | `rx` 增加但 `delivered` 跟不上 | 检查 `auth_fail`、`replay`、`malformed` 和 `sink_rejected`。后者包括队列满和排序窗口外的包。 |
-| `queue_full`、`decode_errors`、`alsa_xruns` 增加 | 分别检查消费速度、解码与混音、ALSA 断流。单次暂停后的欠载需和持续播放中的反复欠载分开看。 |
+| `queue_full`、`decode_errors`、`alsa_xruns` 增加 | 分别检查消费速度、解码与混音、ALSA 断流。对照 `write_gap_ms`（连续两次成功写入之间的最大毫秒数）和 `gap_us`（媒体包到达间隔）。检测到无线 AAC 突发时首次打开声卡请求 80 ms 缓冲，失败时回退到 40 ms。单次暂停后的欠载需和持续播放中的反复欠载分开看。 |
 | `if=usb0` 且 `queue_full` 持续增加 | `written` 是采样周期内 ALSA 实际接收的输出帧数。若为零，查看 `pcm_error` 的 ALSA 负错误码和声卡状态。`PREPARED` 时 `avail` 长期小于 480 且 `hw_ptr` 不动，提示缓冲未填到启动门槛。 |
 
 ### 有线无声和空闲底噪

@@ -1,6 +1,6 @@
 # Linux CarPlay 本地接口 v2
 
-本接口由 `carplayd` 提供，适用于 `carplay` 和 `dual` 固件。可直接使用 `carplayctl status` 或安装 [C 客户端](../components/rt-carplay-demo/platform/linux/carplay_client.h)。Android Auto 使用独立的 [IPC v3 客户端](../components/rt-carplay-demo/docs/zh-CN/aa-status.md)。
+本接口由 `carplayd` 提供，适用于 `carplay` 和 `dual` 固件。可直接使用 `carplayctl status` 或安装 [C 客户端](../components/rt-carplay-demo/runtime/platform/linux/carplay_client.h)。Android Auto 使用独立的 [IPC v3 客户端](../components/rt-carplay-demo/docs/zh-CN/aa-status.md)。
 
 接入方写的是 HMI 客户端。它与 `carplayd` 运行在同一台 Linux 设备、使用同一个 Unix UID。用控制连接收状态、送触摸和配对命令，用视频连接取 H.264，再用自己的解码器和窗口显示。手机连接、身份、配对记录和音频设备继续由 `carplayd` 管理。
 

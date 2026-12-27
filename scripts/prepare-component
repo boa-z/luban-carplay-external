@@ -24,6 +24,15 @@ if [[ $revision == worktree ]]; then
     revision=$(git -C "$checkout" rev-parse HEAD)
     git -C "$checkout" ls-files --cached --others --exclude-standard -z | \
         rsync -a --ignore-missing-args --from0 --files-from=- "$checkout/" "$work/"
+    if [[ $name == rt-carplay-demo && -f $checkout/.gitmodules ]]; then
+        if [[ ! -e $checkout/runtime/.git ]]; then
+            echo "Initialize the demo runtime with git submodule update --init --recursive" >&2
+            exit 1
+        fi
+        mkdir -p "$work/runtime"
+        git -C "$checkout/runtime" ls-files --cached --others --exclude-standard -z | \
+            rsync -a --ignore-missing-args --from0 --files-from=- "$checkout/runtime/" "$work/runtime/"
+    fi
     if [[ -n $(git -C "$checkout" status --porcelain) ]]; then revision+=-dirty; fi
 else
     if [[ ! -e "$checkout/.git" ]] || ! git -C "$checkout" cat-file -e "$revision^{commit}"; then
@@ -31,6 +40,14 @@ else
         exit 1
     fi
     git -C "$checkout" archive "$revision" | tar -xf - -C "$work"
+    if [[ $name == rt-carplay-demo && -d $work/runtime ]]; then
+        runtime=$(git -C "$checkout" rev-parse "$revision:runtime")
+        if [[ ! -e $checkout/runtime/.git ]] || ! git -C "$checkout/runtime" cat-file -e "$runtime^{commit}"; then
+            echo "Missing runtime $runtime. Run git submodule update --init --recursive." >&2
+            exit 1
+        fi
+        git -C "$checkout/runtime" archive "$runtime" | tar -xf - -C "$work/runtime"
+    fi
 fi
 printf '%s\n' "$revision" >"$work/.source-revision"
 mkdir -p "$destination"

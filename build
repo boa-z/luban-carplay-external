@@ -197,6 +197,9 @@ if [[ "$mode" == app || "$mode" == firmware ]]; then
             sha256sum "$tree"/package/rt-androidauto/*.mk; } | sha256sum)
     fi
     app_inputs=$({ echo "$cp_inputs $aa_inputs"; component_inputs rt-carplay-demo "${PROJECTION_APP_SRC:-$tree/components/rt-carplay-demo}"
+        if [[ $PROJECTION_DEV == 1 && -e ${PROJECTION_APP_SRC:-$tree/components/rt-carplay-demo}/runtime/.git ]]; then
+            component_inputs runtime "${PROJECTION_APP_SRC:-$tree/components/rt-carplay-demo}/runtime"
+        fi
         sha256sum "$tree"/scripts/prepare-lvgl "$tree"/package/rt-carplay-demo/*.mk; } | sha256sum)
     if [[ $protocol != androidauto ]]; then refresh_package rt-carplay "$cp_inputs"; fi
     if [[ $protocol != carplay ]]; then refresh_package rt-androidauto "$aa_inputs"; fi

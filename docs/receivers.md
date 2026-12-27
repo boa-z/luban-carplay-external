@@ -15,7 +15,7 @@
 
 ## CarPlay 会话
 
-以 [receiver.h](../components/rt-carplay/include/rtcp/receiver.h) 为准。Linux 应用的实际组装过程见 [main.c](../components/rt-carplay-demo/platform/linux/main.c)。
+以 [receiver.h](../components/rt-carplay/include/rtcp/receiver.h) 为准。Linux 应用的实际组装过程见 [main.c](../components/rt-carplay-demo/runtime/platform/linux/main.c)。
 
 1. 准备 `platform`，提供 OS、网络、设备身份和认证能力。`media` 提供视频、音频和输入后端。无线隧道可通过 `iap2` 接入。`port=0` 使用默认 RTSP 端口 7000，`screen_port=0` 由系统分配。
 2. 调用 `rtcp_receiver_create(&config, &receiver)`。成功后由调用者管理实例。配置结构和初始 `/info` 数据会复制，OS、网络表、身份数据、回调上下文要保持有效直至销毁。
@@ -39,7 +39,7 @@
 
 ## Android Auto 会话
 
-以 [receiver.h](../components/rt-androidauto/include/rtaa/receiver.h) 和 [core.h](../components/rt-androidauto/include/rtaa/core.h) 为准。Linux 的 [androidauto.c](../components/rt-carplay-demo/platform/linux/androidauto.c) 展示了 USB、回环 TCP 与无线连接如何共用接收、播放和退出逻辑。
+以 [receiver.h](../components/rt-androidauto/include/rtaa/receiver.h) 和 [core.h](../components/rt-androidauto/include/rtaa/core.h) 为准。Linux 的 [androidauto.c](../components/rt-carplay-demo/runtime/platform/linux/androidauto.c) 展示了 USB、回环 TCP 与无线连接如何共用接收、播放和退出逻辑。
 
 1. 填入 `memory`、`transport`、`tls`、`sink`、`geometry`、`channels` 以及设备名称、厂商和型号。`memory_limit` 包括接收器缓冲区与 TLS 包装层，Mbed TLS 内部分配需另外计入平台预算。
 2. 创建前用 `rtaa_geometry_validate` 检查帧尺寸与视口。应用应同时确认手机支持所请求的分辨率。`io_timeout_ms`、`heartbeat_ms`、`session_timeout_ms` 都以毫秒计。

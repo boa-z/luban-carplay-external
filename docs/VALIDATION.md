@@ -4,6 +4,10 @@
 
 ## Linux Fusion 视频恢复（本版待上板）
 
+从 RFCOMM 连接开始，记录 iAP2 各阶段的 +N ms、RFCOMM to RTSP TCP 和 RFCOMM to event。相邻读数之差分别用来定位认证、无线交接和 RTSP 建链耗时。用 `iw dev wlan0 station dump` 检查 2.4 GHz 热点实际协商的 MCS 和重试数。热点启用 802.11n HT20，允许兼容模式接入。
+
+在连续滚动期间，按 `1000 × presented / window_ms` 计算每秒通过垂直同步确认的帧数。对照 received（进入后端的压缩帧数）、coalesced（解码后合并的帧数）、peak_depth（压缩队列峰值）和 max_vsync_ms（提交到同步完成的最大耗时）。窗口随出帧更新，静止画面可能延长窗口。首次显示后检查 HMI status failed、hmi-released 和意外会话切换。返回本地时核对仪表和手机互联页的多语言曲名、歌手和专辑。
+
 - [ ] 有线、无线各以 `--fps 30` 和 `--fps 60` 运行动态地图至少 30 分钟，共四轮。核对 RTSP 显示参数，记录 `carplayctl status`、串口 `reason`、`session`、`stream`、`decoder` 和实际画面。请求帧率不代表实测帧率。正常运行中不应出现非预期 Dashboard。
 - [ ] 在台架上单独测试慢读：动态画面中执行 `pid=$(cat /var/run/carplay/carplay-launcher.pid); kill -STOP "$pid" && { sleep 1; kill -CONT "$pid"; }`。只暂停 Launcher，不暂停 carplayd。必须看到 `queue-full` 或 `queue-overflow` 才算注入成功；恢复后确认画面更新、无意外 Dashboard、会话未更换，触摸和声音正常。
 - [ ] OEM 图标应返回本地，主动恢复应回到投屏。拔线或断开手机必须回到本地并释放触点；重连后无旧帧。切换至 Android Auto，再切回 CarPlay，核对互斥、音频和触摸。

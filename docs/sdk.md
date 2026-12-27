@@ -12,7 +12,7 @@ Luban Linux → External Tree → rt-carplay-demo ← Luban-Lite / RT-Thread
                               └─ rtandroidauto::core → TLS + nanopb
 ```
 
-两个协议 SDK 可分别交付。Linux 的 `carplayd` 和 `androidautod` 保持独立。第三方 HMI 可单独安装 [Android Auto C Client](../components/rt-carplay-demo/docs/zh-CN/aa-status.md)，订阅状态及 H.264 视频、确认配对、控制会话并发送输入。客户端无需链接协议库、Mbed TLS 或 LVGL。带 ALSA、Fusion 或 MPP 的参考应用仍编译共用媒体及平台源码。
+两个协议 SDK 可分别交付。Linux 的 `carplayd` 和 `androidautod` 保持独立。第三方 HMI 可单独安装 [Android Auto C Client](../components/rt-carplay-demo/docs/zh-CN/aa-status.md)，订阅状态及 H.264 视频、确认配对、控制会话并发送输入。客户端无需链接协议库、Mbed TLS 或 LVGL。独立 Android Auto 应用使用 Runtime 提供的 ALSA、触摸、布局与 MPP 适配。
 
 ```sh
 git submodule update --init --recursive

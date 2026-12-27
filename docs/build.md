@@ -60,7 +60,7 @@ cmake --build /tmp/receiver-geometry
 | [CarPlay 示例](../components/rt-carplay/examples/installed) | `find_package(rtcarplay CONFIG REQUIRED)` | `rtcarplay::core`、`rtcarplay::linux` | `rtcarplay` |
 | [Android Auto 示例](../components/rt-androidauto/examples/installed) | `find_package(rtandroidauto CONFIG REQUIRED)` | `rtandroidauto::core` | `rtandroidauto` |
 
-双协议包共用 `rtcarplay::tls`。单独选择 Android Auto 时，`rt-androidauto` 使用自己的 Mbed TLS 静态库。两个 SDK 的公开接口可独立使用。D213 参考应用仍从 `rt-carplay` 源码复用平台头文件、时钟、显示布局和 PCM 处理，单协议 Android Auto 清单将这部分标为 `media-helpers`。
+双协议包共用 `rtcarplay::tls`。单独选择 Android Auto 时，`rt-androidauto` 使用自己的 Mbed TLS 静态库。两个 SDK 的公开接口可独立使用。D213 Android Auto 独立构建从 Runtime 获取时钟、布局、PCM、触摸和 MPP 后端。
 
 ## 构建目标与无线模组
 

@@ -36,8 +36,6 @@ sources = {f'rt-{name}': build / f'rt-{name}-custom/source' for name in protocol
 sources['rt-carplay-demo'] = package / 'source'
 sources['lvgl'] = package / 'lvgl'
 sources['mbedtls'] = build / f'rt-{protocols[0]}-custom/mbedtls'
-if not carplay:
-    sources['media-helpers'] = package / 'media'
 components = {name: (path / '.source-revision').read_text().strip() for name, path in sources.items()}
 patches = {str(path.relative_to(tree)): sha256(path) for path in sorted(tree.glob('patches/*/*.patch'))} if carplay else {}
 binary = Path(os.environ['TARGET_DIR']) / 'usr/bin/rt-carplay-demo'

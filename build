@@ -189,8 +189,11 @@ if [[ "$mode" == app || "$mode" == firmware ]]; then
     common_inputs=$({ printf '%s\n' "$CARPLAY_AUTH_PROFILE" "$PROJECTION_DEV";
         component_inputs mbedtls "$tree/components/mbedtls"
         sha256sum "$tree"/scripts/prepare-component "$tree/external.mk" "$out/.config"; } | sha256sum)
-    cp_inputs=$({ echo "$common_inputs"; component_inputs rt-carplay "${RTCP_SRC:-$tree/components/rt-carplay}"
-        sha256sum "$tree"/package/rt-carplay/*.mk; } | sha256sum)
+    cp_inputs=disabled
+    if [[ $protocol != androidauto ]]; then
+        cp_inputs=$({ echo "$common_inputs"; component_inputs rt-carplay "${RTCP_SRC:-$tree/components/rt-carplay}"
+            sha256sum "$tree"/package/rt-carplay/*.mk; } | sha256sum)
+    fi
     aa_inputs=disabled
     if [[ $protocol != carplay ]]; then
         aa_inputs=$({ echo "$common_inputs"; component_inputs rt-androidauto "${RTAA_SRC:-$tree/components/rt-androidauto}"

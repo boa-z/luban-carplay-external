@@ -30,7 +30,7 @@
 | `CARPLAY_AUTH_PROFILE` | `hardware` | 含 CarPlay 时可选 `software`。仅 Android Auto 时请留空，清单记作 `none` |
 | `CARPLAY_OUTPUT` | 按目标生成 | 板级目标指定完整输出目录。`sdk` 将它作为多个 SDK 目录的父目录。建议用绝对路径 |
 | `JOBS` | `8` | 并行编译任务数，内存受限时可设为 `2` |
-| `RTCP_SRC` | `components/rt-carplay` | `--dev` 下的协议及共享媒体源码 |
+| `RTCP_SRC` | `components/rt-carplay` | `--dev` 下的 CarPlay 协议源码 |
 | `RTAA_SRC` | `components/rt-androidauto` | `--dev` 下的 Android Auto 源码 |
 | `PROJECTION_APP_SRC` | `components/rt-carplay-demo` | `app` 和 `firmware` 使用 `--dev` 时的应用源码 |
 

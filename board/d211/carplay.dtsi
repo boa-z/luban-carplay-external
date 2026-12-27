@@ -52,3 +52,21 @@
     /delete-property/ enable-gpios;
     backlight = <&backlight>;
 };
+
+/* PA6 is shared by PSADC6 and the four-button GPAI6 ladder. */
+&psadc {
+    status = "disabled";
+};
+
+&gpai {
+    status = "okay";
+    pinctrl-0 = <&gpai6_pins>;
+    gpai6 {
+        status = "okay";
+    };
+};
+
+&key_button {
+    status = "okay";
+    poll-interval = <20>;
+};

@@ -114,6 +114,9 @@ sequenceDiagram
 | `APPEARANCE <session> <stream> <mode> <ui_night> <map_night>` | 更新外观。模式 0、1、2 分别为自动、亮色、暗色，两个夜间参数为 0 或 1。 |
 | `TOUCH <session> <stream> <x0> <y0> <down0> <x1> <y1> <down1>` | 提交完整的双槽触摸报告。两个槽的坐标均须位于协商后的逻辑像素范围内，`down` 为 0 或 1。 |
 | `RELEASE <session> <stream>` | 释放所有触点。主 HMI 断开时服务也会释放触点。 |
+| `KEY <session> <stream> <action>` | 主 HMI 发送一次按键。0 至 5 依次为返回、主页、上一曲、播放/暂停、下一曲和 Siri。 |
+| `PAIRINGS` / `PAIRINGS?` | 主 HMI 刷新或读取配对快照。`BUSY` 表示蓝牙操作进行中，稍后用 `PAIRINGS?` 轮询。`LIST ` 后每行是十进制令牌、空格和显示名称。`MORE ` 表示只读取了部分记录。 |
+| `FORGET <token>` | 手机断开后，删除当前快照中的单条记录。用 `PAIRINGS?` 确认操作完成，重新获取快照后旧令牌失效。 |
 | `KEYFRAME <session> <stream>` | 请求当前主屏流的关键帧。 |
 | `VOLUME <0–100>` / `MUTE <0\|1>` | 设置本地 ALSA 播放音量和麦克风静音。 |
 

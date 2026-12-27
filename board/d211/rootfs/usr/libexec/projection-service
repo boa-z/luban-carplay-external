@@ -128,9 +128,10 @@ stop() {
 
 ready() {
     running "$1" && [ -s "/var/run/$1/settings" ] || return 1
-    owned_pid "/var/run/$1/${1}d.pid" "/usr/bin/${1}d" >/dev/null || return 1
+    ready_daemon=$(owned_pid "/var/run/$1/${1}d.pid" "/usr/bin/${1}d") || return 1
+    ready_launcher=
     if needs_launcher "$1"; then
-        owned_pid "/var/run/$1/$1-launcher.pid" "/usr/bin/$1-launcher" >/dev/null || return 1
+        ready_launcher=$(owned_pid "/var/run/$1/$1-launcher.pid" "/usr/bin/$1-launcher") || return 1
     fi
     status "$1" >/dev/null 2>&1
 }
@@ -145,8 +146,10 @@ start() {
         usleep 200000
         if [ "$name" = carplay ] && [ "$action" = start ] && running carplay; then return 0; fi
         if ready "$name"; then
+            # A restart loop can present a different live child on each probe.
+            first_pids="$process $ready_daemon $ready_launcher"
             usleep 300000
-            if ready "$name"; then
+            if ready "$name" && [ "$first_pids" = "$process $ready_daemon $ready_launcher" ]; then
                 echo "$name: ready pid=$process"
                 return 0
             fi
